@@ -191,6 +191,7 @@ static Entry* Entry_new(char* path, int type) {
 
 static Entry* Entry_newNamed(char* path, int type, char* displayName) {
 	Entry *self = Entry_new(path, type);
+	free(self->name);
 	self->name = strdup(displayName);
 	return self;
 }
@@ -2149,6 +2150,9 @@ int animWorker(void* unused) {
 		pillanimdone = true;
 		free(finaltask);
 		SDL_UnlockMutex(animMutex);
+		free(task->entry_name);
+		free(task);
+		free(node);
 	}
 }
 
@@ -2168,6 +2172,7 @@ void enqueueanmimtask(AnimTask* task) {
                 animTtaskQueueTail = NULL;
             }
             if (oldNode->task) {
+                free(oldNode->task->entry_name);
                 free(oldNode->task);  // Only if task was malloc'd
             }
             free(oldNode);
@@ -2804,6 +2809,7 @@ int main (int argc, char *argv[]) {
 							//SDL_BlitSurface(bmp, NULL, screen, &destRect);
 
 							GFX_blitSurfaceColor(bmp, NULL, screen, &destRect, icon_color);
+							SDL_FreeSurface(bmp);
 						}
 
 						int w, h;
