@@ -20,6 +20,7 @@
 #include "utils.h"
 
 #include <pthread.h>
+#include <time.h>
 #include <unistd.h>
 
 bool PLAT_hasBluetooth() { return true; }
@@ -591,10 +592,48 @@ static pthread_t watcher_thread;
 static int inotify_fd = -1;
 static int dir_watch_fd = -1;
 static int file_watch_fd = -1;
-static volatile int running = 0;
+static int running = 0;
+static pthread_mutex_t watcher_mtx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t watcher_cond;
+static pthread_once_t watcher_once = PTHREAD_ONCE_INIT;
+static clockid_t watcher_clock = CLOCK_REALTIME;
 static void (*callback_fn)(int device, int watch_event) = NULL;
 static char watched_dir[MAX_PATH];
 static char watched_file_path[MAX_PATH];
+
+static void watcher_sync_init(void) {
+    pthread_condattr_t attr;
+    if (pthread_condattr_init(&attr) == 0) {
+#if defined(CLOCK_MONOTONIC) && defined(_POSIX_CLOCK_SELECTION)
+        if (pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) == 0) {
+            watcher_clock = CLOCK_MONOTONIC;
+        }
+#endif
+        pthread_cond_init(&watcher_cond, &attr);
+        pthread_condattr_destroy(&attr);
+    } else {
+        pthread_cond_init(&watcher_cond, NULL);
+    }
+}
+
+static int watcher_is_running(void) {
+    pthread_mutex_lock(&watcher_mtx);
+    int active = running;
+    pthread_mutex_unlock(&watcher_mtx);
+    return active;
+}
+
+static void watcher_wait(void) {
+    struct timespec deadline;
+    clock_gettime(watcher_clock, &deadline);
+    deadline.tv_sec += 1;
+
+    pthread_mutex_lock(&watcher_mtx);
+    if (running) {
+        pthread_cond_timedwait(&watcher_cond, &watcher_mtx, &deadline);
+    }
+    pthread_mutex_unlock(&watcher_mtx);
+}
 
 // Function to detect audio device type from .asoundrc content
 static int detect_audio_device_type() {
@@ -659,11 +698,11 @@ static void *watcher_thread_func(void *arg) {
     // At start try to watch file if exists
     add_file_watch();
 
-    while (running) {
+    while (watcher_is_running()) {
         int length = read(inotify_fd, buffer, EVENT_BUF_LEN);
         if (length < 0) {
             if (errno == EAGAIN || errno == EINTR) {
-                sleep(1);
+                watcher_wait();
                 continue;
             }
             LOG_error("inotify read error: %s\n", strerror(errno));
@@ -712,7 +751,8 @@ static void *watcher_thread_func(void *arg) {
 }
 
 void PLAT_audioDeviceWatchRegister(void (*cb)(int device, int event)) {
-    if (running) return; // Already running
+    if (watcher_is_running()) return; // Already running
+    pthread_once(&watcher_once, watcher_sync_init);
 
     callback_fn = cb;
 
@@ -744,21 +784,31 @@ void PLAT_audioDeviceWatchRegister(void (*cb)(int device, int event)) {
 
     file_watch_fd = -1;
 
+    pthread_mutex_lock(&watcher_mtx);
     running = 1;
+    pthread_mutex_unlock(&watcher_mtx);
     if (pthread_create(&watcher_thread, NULL, watcher_thread_func, NULL) != 0) {
         LOG_error("PLAT_audioDeviceWatchRegister: failed to create thread\n");
         inotify_rm_watch(inotify_fd, dir_watch_fd);
         close(inotify_fd);
         inotify_fd = -1;
         dir_watch_fd = -1;
+        pthread_mutex_lock(&watcher_mtx);
         running = 0;
+        pthread_mutex_unlock(&watcher_mtx);
     }
 }
 
 void PLAT_audioDeviceWatchUnregister(void) {
-    if (!running) return;
+    pthread_mutex_lock(&watcher_mtx);
+    int active = running;
+    if (active) {
+        running = 0;
+        pthread_cond_signal(&watcher_cond);
+    }
+    pthread_mutex_unlock(&watcher_mtx);
+    if (!active) return;
 
-    running = 0;
     pthread_join(watcher_thread, NULL);
 
     if (file_watch_fd >= 0)
