@@ -438,7 +438,11 @@ SDL_Surface *GFX_init(int mode)
 
 	// We always have to symlink, does not depend on NTP being enabled
 	PLAT_initTimezones();
-	PLAT_setCurrentTimezone(PLAT_getCurrentTimezone());
+	char *timezone = PLAT_getCurrentTimezone();
+	if (timezone) {
+		PLAT_setCurrentTimezone(timezone);
+		free(timezone);
+	}
 
 	PLAT_initLid();
 	LEDS_initLeds();
