@@ -247,6 +247,14 @@ static Settings DefaultSettings = {
 	.displaycal_blue_gain = DISPLAYCAL_DEFAULT_BLUE_GAIN,
 };
 static Settings* settings;
+static int se_trace = 0;
+static int settings_initializing = 0;
+static int disp_fd = -1;
+static int displaycal_have_applied = 0;
+static int displaycal_applied_enabled = 0;
+static int displaycal_applied_red = 0;
+static int displaycal_applied_green = 0;
+static int displaycal_applied_blue = 0;
 
 #define SHM_KEY "/SharedSettings"
 static char SettingsPath[256];
@@ -304,16 +312,6 @@ int exactMatch(char* str1, char* str2) {
 	return (strncmp(str1,str2,len1)==0);
 }
 
-int peekVersion(const char *filename) {
-	int version = 0;
-	FILE *file = fopen(filename, "r");
-	if (file) {
-		fread(&version, sizeof(int), 1, file);
-		fclose(file);
-	}
-	return version;
-}
-
 static int is_brick = 0;
 static int is_brickpro = 0;
 static int is_smartpro = 0;
@@ -330,7 +328,25 @@ static void applyDisplayCalDefaultsForDevice(Settings *target) {
 	target->displaycal_blue_gain = defaults.blue_gain;
 }
 
+static inline void SaveSettings(void) {
+	if (settings_initializing) return;
+	int trace = se_trace;
+	uint64_t t_save = trace ? PERF_NOW() : 0;
+	int fd = open(SettingsPath, O_CREAT|O_WRONLY, 0644);
+	if (fd>=0) {
+		write(fd, settings, shm_size);
+		close(fd);
+		if (trace) {
+			PERF_LOG("se_save_write", PERF_MS(t_save));
+			t_save = PERF_NOW();
+		}
+		sync();
+		if (trace) PERF_LOG("se_save_sync", PERF_MS(t_save));
+	}
+}
+
 void InitSettings(void) {	
+	int need_save = 0;
 	char* device = getenv("DEVICE");
 	is_brick = exactMatch("brick", device);
 	is_brickpro = exactMatch("brickpro", device);
@@ -353,15 +369,20 @@ void InitSettings(void) {
 		ftruncate(shm_fd, shm_size);
 		settings = mmap(NULL, shm_size, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
 
-		// peek the first int from fd, it's the version
-		int version = peekVersion(SettingsPath);
+		// read the version and settings from one open file
+		int version = 0;
+		int fd = open(SettingsPath, O_RDONLY);
+		if (fd >= 0) {
+			read(fd, &version, sizeof(int));
+			lseek(fd, 0, SEEK_SET);
+		}
 		if(version > 0) {
-			int fd = open(SettingsPath, O_RDONLY);
 			if (fd>=0) {
 				if (version == SETTINGS_VERSION) {
-					read(fd, settings, shm_size);
+					if (read(fd, settings, shm_size) != shm_size) need_save = 1;
 				}
 				else {
+					need_save = 1;
 					// initialize with defaults
 					memcpy(settings, &DefaultSettings, shm_size);
 
@@ -518,21 +539,23 @@ void InitSettings(void) {
 						printf("Found unsupported settings version: %i.\n", version);
 					}
 				}
-				
-				close(fd);
 			}
 			else {
+				need_save = 1;
 				// load defaults
 				memcpy(settings, &DefaultSettings, shm_size);
 			}
 		}
 		else {
+			need_save = 1;
 			// load defaults
 			memcpy(settings, &DefaultSettings, shm_size);
 		}
+		if (fd >= 0) close(fd);
 		
 		// these shouldn't be persisted
 		// settings->jack = 0;
+		if (settings->mute != 0) need_save = 1;
 		settings->mute = 0;
 	}
 	// printf("brightness: %i\nspeaker: %i \n", settings->brightness, settings->speaker);
@@ -549,22 +572,30 @@ void InitSettings(void) {
 	}
 
 	// This will implicitly update all other settings based on FN switch state
+	se_trace = 1;
+	// Apply all settings once without writing the file for each one, then
+	// save once if loading or applying changed anything.
+	Settings* before = malloc(shm_size);
+	if (before) memcpy(before, settings, shm_size);
+	settings_initializing = 1;
 	SetMute(settings->mute);
+	settings_initializing = 0;
+	if (!before || memcmp(before, settings, shm_size) != 0) need_save = 1;
+	free(before);
+	if (need_save) SaveSettings();
+	se_trace = 0;
 }
 int InitializedSettings(void) {
 	return (settings != NULL);
 }
 void QuitSettings(void) {
+	if (disp_fd >= 0) {
+		close(disp_fd);
+		disp_fd = -1;
+	}
+	displaycal_have_applied = 0;
 	munmap(settings, shm_size);
 	if (is_host) shm_unlink(SHM_KEY);
-}
-static inline void SaveSettings(void) {
-	int fd = open(SettingsPath, O_CREAT|O_WRONLY, 0644);
-	if (fd>=0) {
-		write(fd, settings, shm_size);
-		close(fd);
-		sync();
-	}
 }
 
 static inline void applyDisplayCalSettings(void) {
@@ -1213,11 +1244,11 @@ int scaleExposure(int value) {
 void SetRawBrightness(int val) { // 0 - 255
 	printf("SetRawBrightness(%i)\n", val); fflush(stdout);
 
-    int fd = open("/dev/disp", O_RDWR);
-	if (fd) {
-	    unsigned long param[4]={0,val,0,0};
-		ioctl(fd, DISP_LCD_SET_BRIGHTNESS, &param);
-		close(fd);
+	if (disp_fd < 0)
+		disp_fd = open("/dev/disp", O_RDWR | O_CLOEXEC);
+	if (disp_fd >= 0) {
+		unsigned long param[4]={0,val,0,0};
+		ioctl(disp_fd, DISP_LCD_SET_BRIGHTNESS, &param);
 	}
 }
 void SetRawColortemp(int val) { // 0 - 255
@@ -1272,7 +1303,7 @@ static int get_a2dp_simple_control_name(char *buf, size_t buflen) {
 }
 
 static int get_usbc_card_num() {
-	FILE *fp = popen("cat /proc/asound/cards", "r");
+	FILE *fp = fopen("/proc/asound/cards", "r");
 	if (!fp) return -1;
 
 	char line[256];
@@ -1280,18 +1311,18 @@ static int get_usbc_card_num() {
 		if (strstr(line, "audiocodec") == NULL) { // skip the built-in codec
 			int card_num;
 			if (sscanf(line, " %d ", &card_num) == 1) {
-				pclose(fp);
+				fclose(fp);
 				return card_num;
 			}
 		}
 	}
 
-	pclose(fp);
+	fclose(fp);
 	return -1;
 }
 
 static int get_audiocodec_card_num() {
-	FILE *fp = popen("cat /proc/asound/cards", "r");
+	FILE *fp = fopen("/proc/asound/cards", "r");
 	if (!fp) return -1;
 
 	char line[256];
@@ -1299,13 +1330,13 @@ static int get_audiocodec_card_num() {
 		if (strstr(line, "audiocodec") != NULL) { // look for the built-in codec
 			int card_num;
 			if (sscanf(line, " %d ", &card_num) == 1) {
-				pclose(fp);
+				fclose(fp);
 				return card_num;
 			}
 		}
 	}
 
-	pclose(fp);
+	fclose(fp);
 	return -1;
 }
 
@@ -1423,12 +1454,31 @@ void SetRawExposure(int val){
 void SetRawDisplayCal(int enabled, int red_gain, int green_gain, int blue_gain) {
 	printf("SetRawDisplayCal(%i,%i,%i,%i)\n", enabled, red_gain, green_gain, blue_gain); fflush(stdout);
 
-	int ret = enabled
-		? DisplayCal_enableWithValues(red_gain, green_gain, blue_gain)
+	int normalized_enabled = enabled ? 1 : 0;
+	int red = DisplayCal_clampGainValue(red_gain);
+	int green = DisplayCal_clampGainValue(green_gain);
+	int blue = DisplayCal_clampGainValue(blue_gain);
+
+	if (displaycal_have_applied
+		&& displaycal_applied_enabled == normalized_enabled
+		&& (!normalized_enabled
+			|| (displaycal_applied_red == red
+				&& displaycal_applied_green == green
+				&& displaycal_applied_blue == blue)))
+		return;
+
+	int ret = normalized_enabled
+		? DisplayCal_enableWithValues(red, green, blue)
 		: DisplayCal_disable();
 	if (ret != 0) {
 		fprintf(stderr, "SetRawDisplayCal failed to %s display calibration: %i\n",
-			enabled ? "enable" : "disable", ret);
+			normalized_enabled ? "enable" : "disable", ret);
 		fflush(stderr);
+		return;
 	}
+	displaycal_have_applied = 1;
+	displaycal_applied_enabled = normalized_enabled;
+	displaycal_applied_red = red;
+	displaycal_applied_green = green;
+	displaycal_applied_blue = blue;
 }
