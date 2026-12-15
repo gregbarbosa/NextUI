@@ -156,8 +156,6 @@ typedef struct {
 static RALoginRetry ra_login_retry = {0};
 
 // Wifi wait config
-#define RA_WIFI_WAIT_MAX_MS 3000   // 3 seconds max blocking wait
-#define RA_WIFI_WAIT_POLL_MS 500   // Check every 500ms
 
 // Connectivity probe config
 #define RA_PROBE_INTERVAL_MS  30000  // 30 seconds between probe attempts
@@ -2093,21 +2091,15 @@ void RA_init(void) {
 			start_offline = true;
 			launch_probe = true;
 		} else {
-			// No cache — must go online for login (current behavior with blocking wait)
-			RA_LOG_INFO("No cached login — online startup with WiFi wait\n");
+			// No cache. If WiFi is already up, log in online. If it is not, do not
+			// block the game launch waiting for it: start offline and let the
+			// connectivity probe log in (and cache the login) once WiFi connects.
 			if (!PLAT_wifiConnected()) {
-				RA_LOG_DEBUG("WiFi enabled but not connected, waiting up to %dms...\n", RA_WIFI_WAIT_MAX_MS);
-				uint32_t start = SDL_GetTicks();
-				while (!PLAT_wifiConnected() &&
-				       (SDL_GetTicks() - start) < RA_WIFI_WAIT_MAX_MS) {
-					SDL_Delay(RA_WIFI_WAIT_POLL_MS);
-				}
-				if (PLAT_wifiConnected()) {
-					RA_LOG_DEBUG("WiFi connected after %ums\n", SDL_GetTicks() - start);
-				} else {
-					RA_LOG_WARN("WiFi did not connect within %dms - cannot start online, no cache available\n", RA_WIFI_WAIT_MAX_MS);
-					start_offline = true;  // pure offline, no probe (no cache to serve from)
-				}
+				RA_LOG_INFO("No cached login and WiFi not connected — offline startup with background probe\n");
+				start_offline = true;
+				launch_probe = true;
+			} else {
+				RA_LOG_INFO("No cached login — online startup\n");
 			}
 			// If WiFi connected and no cache, start_offline stays false → online path
 		}
