@@ -19,6 +19,7 @@
 
 #include "utils.h"
 #include "config.h"
+#include "textcache.h"
 
 #include <pthread.h>
 
@@ -365,6 +366,7 @@ FALLBACK_IMPLEMENTATION void PLAT_getGPUUsage()
 int GFX_loadSystemFont(const char *fontPath)
 {
 	// Load/Reload fonts
+	TextCache_clear();
 	if (!TTF_WasInit())
 		TTF_Init();
 
@@ -391,6 +393,7 @@ int GFX_loadSystemFont(const char *fontPath)
 
 int GFX_updateColors(void)
 {
+	TextCache_clear();
 	// We are currently micro managing all of these screen-mapped colors,
 	// should just move this to the caller.
 	THEME_COLOR1 = mapUint(CFG_getColor(COLOR_MAIN));
@@ -574,6 +577,7 @@ SDL_Surface *GFX_init(int mode)
 }
 void GFX_quit(void)
 {
+	TextCache_clear();
 
 	TTF_CloseFont(font.large);
 	TTF_CloseFont(font.medium);
@@ -1043,12 +1047,8 @@ int GFX_getTextHeight(TTF_Font *font, const char *in_name, char *out_name, int m
 }
 int GFX_getTextWidth(TTF_Font *font, const char *in_name, char *out_name, int max_width, int padding)
 {
-	int text_width;
 	strcpy(out_name, in_name);
-	TTF_SizeUTF8(font, out_name, &text_width, NULL);
-	text_width += padding;
-
-	return text_width;
+	return TextCache_getTextWidth(font, in_name, padding);
 }
 
 int GFX_wrapText(TTF_Font *font, char *str, int max_width, int max_lines)
@@ -2112,12 +2112,12 @@ int GFX_getButtonWidth(char *hint, char *button)
 	else
 	{
 		button_width += SCALE1(BUTTON_SIZE) / 2;
-		TTF_SizeUTF8(special_case ? font.large : font.tiny, button, &width, NULL);
+		width = TextCache_getTextWidth(special_case ? font.large : font.tiny, button, 0);
 		button_width += width;
 	}
 	button_width += SCALE1(BUTTON_MARGIN);
 
-	TTF_SizeUTF8(font.small, hint, &width, NULL);
+	width = TextCache_getTextWidth(font.small, hint, 0);
 	button_width += width + SCALE1(BUTTON_MARGIN);
 	return button_width;
 }
@@ -2143,10 +2143,9 @@ void GFX_blitButton(char *hint, char *button, SDL_Surface *dst, SDL_Rect *dst_re
 		}
 		else {
 			// label
-			text = TTF_RenderUTF8_Blended(font.medium, button, ALT_BUTTON_TEXT_COLOR);
+			text = TextCache_render(font.medium, button, ALT_BUTTON_TEXT_COLOR);
 			SDL_BlitSurface(text, NULL, dst, &(SDL_Rect){dst_rect->x + (SCALE1(BUTTON_SIZE) - text->w) / 2, dst_rect->y + (SCALE1(BUTTON_SIZE) - text->h) / 2});
 			ox += SCALE1(BUTTON_SIZE);
-			SDL_FreeSurface(text);
 		}
 	}
 	else
@@ -2159,7 +2158,7 @@ void GFX_blitButton(char *hint, char *button, SDL_Surface *dst, SDL_Rect *dst_re
 			ox += SCALE1(BUTTON_SIZE);
 		}
 		else {
-			text = TTF_RenderUTF8_Blended(special_case ? font.large : font.tiny, button, ALT_BUTTON_TEXT_COLOR);
+			text = TextCache_render(special_case ? font.large : font.tiny, button, ALT_BUTTON_TEXT_COLOR);
 			GFX_blitPillDark(ASSET_BUTTON, dst, &(SDL_Rect){dst_rect->x, dst_rect->y, SCALE1(BUTTON_SIZE) / 2 + text->w, SCALE1(BUTTON_SIZE)});
 			ox += SCALE1(BUTTON_SIZE) / 4;
 	
@@ -2167,7 +2166,6 @@ void GFX_blitButton(char *hint, char *button, SDL_Surface *dst, SDL_Rect *dst_re
 			SDL_BlitSurface(text, NULL, dst, &(SDL_Rect){ox + dst_rect->x, oy + dst_rect->y + (SCALE1(BUTTON_SIZE) - text->h) / 2, text->w, text->h});
 			ox += text->w;
 			ox += SCALE1(BUTTON_SIZE) / 4;
-			SDL_FreeSurface(text);
 		}
 	}
 
@@ -2175,9 +2173,8 @@ void GFX_blitButton(char *hint, char *button, SDL_Surface *dst, SDL_Rect *dst_re
 
 	// hint text
 	SDL_Color text_color = uintToColour(THEME_COLOR6_255);
-	text = TTF_RenderUTF8_Blended(font.small, hint, text_color);
+	text = TextCache_render(font.small, hint, text_color);
 	SDL_BlitSurface(text, NULL, dst, &(SDL_Rect){ox + dst_rect->x, dst_rect->y + (SCALE1(BUTTON_SIZE) - text->h) / 2, text->w, text->h});
-	SDL_FreeSurface(text);
 }
 void GFX_blitMessage(TTF_Font *font, char *msg, SDL_Surface *dst, SDL_Rect *dst_rect)
 {
@@ -2252,12 +2249,11 @@ void GFX_blitBatteryAtPosition(SDL_Surface *dst, int x, int y)
 		{
 			char percentage[16];
 			sprintf(percentage, "%i", SDL_AtomicGet(&pwr.charge));
-			SDL_Surface *text = TTF_RenderUTF8_Blended(font.micro, percentage, uintToColour(THEME_COLOR6_255));
+			SDL_Surface *text = TextCache_render(font.micro, percentage, uintToColour(THEME_COLOR6_255));
 			SDL_Rect target = {
 				x + (battery_rect.w - text->w) / 2 + 1,
 				y + (battery_rect.h - text->h) / 2 - 1};
 			SDL_BlitSurface(text, NULL, dst, &target);
-			SDL_FreeSurface(text);
 		}
 		else
 		{
@@ -2442,7 +2438,7 @@ int GFX_blitHardwareGroup(SDL_Surface *dst, int show_setting)
 					strftime(timeString, 12, "%-I:%M %p", &tm);
 				char display_name[12];
 				clock_width = GFX_getTextWidth(font.small, timeString, display_name, SCALE1(PILL_SIZE), 0);
-				clock = TTF_RenderUTF8_Blended(font.small, display_name, uintToColour(THEME_COLOR6_255));
+				clock = TextCache_render(font.small, display_name, uintToColour(THEME_COLOR6_255));
 				ow += clock_width + SCALE1(BUTTON_MARGIN);
 			}
 
@@ -2499,7 +2495,6 @@ int GFX_blitHardwareGroup(SDL_Surface *dst, int show_setting)
 				int x = ox;
 				int y = oy + (SCALE1(PILL_SIZE) - clock->h) / 2;
 				SDL_BlitSurface(clock, NULL, dst, &(SDL_Rect){x, y});
-				SDL_FreeSurface(clock);
 			}
 		}
 	}
@@ -4883,3 +4878,218 @@ FALLBACK_IMPLEMENTATION void PLAT_bluetoothStreamEnd() {}
 FALLBACK_IMPLEMENTATION void PLAT_bluetoothStreamQuit() {}
 FALLBACK_IMPLEMENTATION int PLAT_bluetoothVolume() { return 100; }
 FALLBACK_IMPLEMENTATION void PLAT_bluetoothSetVolume(int vol) {}
+
+///////////////////////////////
+// Text cache (see textcache.h)
+
+#define TEXTCACHE_MAX 64
+
+typedef struct {
+	int used;
+	TTF_Font* font;
+	int style;
+	SDL_Color color;
+	char* text;
+	SDL_Surface* surface;
+	uint32_t stamp;
+} SurfaceEntry;
+
+typedef struct {
+	int used;
+	TTF_Font* font;
+	int padding;
+	char* text;
+	int width;
+	uint32_t stamp;
+} WidthEntry;
+
+static SDL_mutex* cacheMutex = NULL;
+static uint32_t cacheStamp = 0;
+// Large list rows are ~200 KB each; keep the cache's pixels under this many bytes.
+#define TEXTCACHE_MAX_BYTES (4 * 1024 * 1024)
+static size_t cacheBytes = 0;
+static size_t surfaceBytes(SDL_Surface* s) { return s ? (size_t)s->pitch * s->h : 0; }
+
+static SurfaceEntry surfaceEntries[TEXTCACHE_MAX];
+static WidthEntry widthEntries[TEXTCACHE_MAX];
+
+static SDL_mutex* getMutex(void)
+{
+	if (!cacheMutex)
+		cacheMutex = SDL_CreateMutex();
+	return cacheMutex;
+}
+
+static int colorEqual(SDL_Color a, SDL_Color b)
+{
+	return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+}
+
+static void freeSurfaceEntry(SurfaceEntry* e)
+{
+	if (!e->used)
+		return;
+	if (e->surface) {
+		cacheBytes -= surfaceBytes(e->surface);
+		SDL_FreeSurface(e->surface);
+	}
+	free(e->text);
+	e->used = 0;
+	e->font = NULL;
+	e->text = NULL;
+	e->surface = NULL;
+}
+
+static void freeWidthEntry(WidthEntry* e)
+{
+	if (!e->used)
+		return;
+	free(e->text);
+	e->used = 0;
+	e->font = NULL;
+	e->text = NULL;
+}
+
+SDL_Surface* TextCache_render(TTF_Font* font, const char* text, SDL_Color color)
+{
+	if (!font || !text)
+		return NULL;
+
+	SDL_mutex* mutex = getMutex();
+	if (mutex)
+		SDL_LockMutex(mutex);
+
+	int style = TTF_GetFontStyle(font);
+	uint32_t now = ++cacheStamp;
+
+	for (int i = 0; i < TEXTCACHE_MAX; i++) {
+		SurfaceEntry* e = &surfaceEntries[i];
+		if (e->used && e->font == font && e->style == style &&
+			colorEqual(e->color, color) && strcmp(e->text, text) == 0) {
+			e->stamp = now;
+			SDL_Surface* result = e->surface;
+			if (mutex)
+				SDL_UnlockMutex(mutex);
+			return result;
+		}
+	}
+
+	SDL_Surface* surface = TTF_RenderUTF8_Blended(font, text, color);
+	if (!surface) {
+		if (mutex)
+			SDL_UnlockMutex(mutex);
+		return NULL;
+	}
+
+	SurfaceEntry* victim = &surfaceEntries[0];
+	for (int i = 0; i < TEXTCACHE_MAX; i++) {
+		if (!surfaceEntries[i].used) {
+			victim = &surfaceEntries[i];
+			break;
+		}
+		if (surfaceEntries[i].stamp < victim->stamp)
+			victim = &surfaceEntries[i];
+	}
+
+	freeSurfaceEntry(victim);
+
+	char* copy = strdup(text);
+	if (!copy) {
+		if (mutex)
+			SDL_UnlockMutex(mutex);
+		SDL_FreeSurface(surface);
+		return NULL;
+	}
+
+	cacheBytes += surfaceBytes(surface);
+	victim->used = 1;
+	victim->font = font;
+	victim->style = style;
+	victim->color = color;
+	victim->text = copy;
+	victim->surface = surface;
+	victim->stamp = now;
+
+	// Evict the least recently used other entries while over the byte budget.
+	while (cacheBytes > TEXTCACHE_MAX_BYTES) {
+		SurfaceEntry* old = NULL;
+		for (int i = 0; i < TEXTCACHE_MAX; i++) {
+			SurfaceEntry* e = &surfaceEntries[i];
+			if (e->used && e != victim && (!old || e->stamp < old->stamp)) old = e;
+		}
+		if (!old) break;
+		freeSurfaceEntry(old);
+	}
+
+	if (mutex)
+		SDL_UnlockMutex(mutex);
+	return surface;
+}
+
+int TextCache_getTextWidth(TTF_Font* font, const char* text, int padding)
+{
+	if (!font || !text)
+		return 0;
+
+	SDL_mutex* mutex = getMutex();
+	if (mutex)
+		SDL_LockMutex(mutex);
+
+	uint32_t now = ++cacheStamp;
+
+	for (int i = 0; i < TEXTCACHE_MAX; i++) {
+		WidthEntry* e = &widthEntries[i];
+		if (e->used && e->font == font && e->padding == padding &&
+			strcmp(e->text, text) == 0) {
+			e->stamp = now;
+			int result = e->width;
+			if (mutex)
+				SDL_UnlockMutex(mutex);
+			return result;
+		}
+	}
+
+	int width = 0;
+	TTF_SizeUTF8(font, text, &width, NULL);
+	width += padding;
+
+	WidthEntry* victim = &widthEntries[0];
+	for (int i = 0; i < TEXTCACHE_MAX; i++) {
+		if (!widthEntries[i].used) {
+			victim = &widthEntries[i];
+			break;
+		}
+		if (widthEntries[i].stamp < victim->stamp)
+			victim = &widthEntries[i];
+	}
+
+	char* copy = strdup(text);
+	if (copy) {
+		freeWidthEntry(victim);
+		victim->used = 1;
+		victim->font = font;
+		victim->padding = padding;
+		victim->text = copy;
+		victim->width = width;
+		victim->stamp = now;
+	}
+
+	if (mutex)
+		SDL_UnlockMutex(mutex);
+	return width;
+}
+
+void TextCache_clear(void)
+{
+	SDL_mutex* mutex = cacheMutex;
+	if (mutex)
+		SDL_LockMutex(mutex);
+
+	for (int i = 0; i < TEXTCACHE_MAX; i++) {
+		freeSurfaceEntry(&surfaceEntries[i]);
+		freeWidthEntry(&widthEntries[i]);
+	}
+
+	if (mutex)
+		SDL_UnlockMutex(mutex);
+}

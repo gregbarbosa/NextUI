@@ -11,6 +11,7 @@
 #include "api.h"
 #include "utils.h"
 #include "config.h"
+#include "textcache.h"
 #include <sys/resource.h>
 #include <pthread.h>
 #include <assert.h>
@@ -1823,12 +1824,12 @@ static void updatePillTextSurface(const char* entry_name, int move_w, SDL_Color 
 	if (crop_w <= 0) return;
 
 	SDL_LockMutex(fontMutex);
-	SDL_Surface* tmp = TTF_RenderUTF8_Blended(font.large, entry_name, text_color);
+	SDL_Surface* tmp = TextCache_render(font.large, entry_name, text_color);
 	SDL_UnlockMutex(fontMutex);
 	if (!tmp) return;
 
+	// tmp is owned by the text cache and must not be freed.
 	SDL_Surface* converted = SDL_ConvertSurfaceFormat(tmp, screen->format->format, 0);
-	SDL_FreeSurface(tmp);
 	if (!converted) return;
 
 	SDL_Rect crop_rect = { 0, 0, crop_w, converted->h };
@@ -3154,8 +3155,8 @@ int main (int argc, char *argv[]) {
 						}
 
 						SDL_LockMutex(fontMutex);
-						SDL_Surface* text = TTF_RenderUTF8_Blended(font.large, entry_name, text_color);
-						SDL_Surface* text_unique = TTF_RenderUTF8_Blended(font.large, display_name, COLOR_DARK_TEXT);
+						SDL_Surface* text = TextCache_render(font.large, entry_name, text_color);
+						SDL_Surface* text_unique = TextCache_render(font.large, display_name, COLOR_DARK_TEXT);
 						SDL_UnlockMutex(fontMutex);
 						// TODO: Use actual font metrics to center, this only works in simple cases
 						const int text_offset_y = (SCALE1(PILL_SIZE) - text->h + 1) >> 1;
@@ -3193,8 +3194,7 @@ int main (int argc, char *argv[]) {
 							SDL_BlitSurface(text_unique, &text_rect, screen, &dest_rect);
 							SDL_BlitSurface(text, &text_rect, screen, &dest_rect);
 						}
-						SDL_FreeSurface(text_unique); // Free after use
-						SDL_FreeSurface(text); // Free after use
+						// text and text_unique are owned by the text cache.
 					}
 					if(lastScreen==SCREEN_GAMESWITCHER) {
 						if(switcherSur) {
