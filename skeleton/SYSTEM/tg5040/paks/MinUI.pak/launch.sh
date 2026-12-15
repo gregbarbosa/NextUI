@@ -125,7 +125,10 @@ audiomon.elf & # &> $SDCARD_PATH/audiomon.txt &
 
 # BT handling
 # on by default, disable based on systemval setting
-bluetoothon=$(nextval.elf bluetooth | sed -n 's/.*"bluetooth": \([0-9]*\).*/\1/p')
+# read a 0/1 setting straight from minuisettings.txt (default 0, as in config.h).
+# nextval.elf takes 0.7-1.0 s per call this early in boot.
+setting() { v=$(sed -n "s/^$1=\([0-9]*\).*/\1/p" "$SHARED_USERDATA_PATH/minuisettings.txt" 2>/dev/null); echo "${v:-0}"; }
+bluetoothon=$(setting bluetooth)
 # somehow trimui deploys aic?
 cp -f $SYSTEM_PATH/etc/bluetooth/bt_init.sh /etc/bluetooth/bt_init.sh
 if [ "$bluetoothon" -eq 0 ]; then
@@ -136,7 +139,7 @@ fi
 
 # wifi handling
 # on by default, disable based on systemval setting
-wifion=$(nextval.elf wifi | sed -n 's/.*"wifi": \([0-9]*\).*/\1/p')
+wifion=$(setting wifi)
 cp -f $SYSTEM_PATH/etc/wifi/wifi_init.sh /etc/wifi/wifi_init.sh
 if [ "$wifion" -eq 0 ]; then
 	/etc/wifi/wifi_init.sh stop > /dev/null 2>&1 &
