@@ -129,6 +129,10 @@ static struct VID_Context {
 	SDL_Texture* target_layer3;
 	SDL_Texture* target_layer4;
 	SDL_Texture* target_layer5;
+	SDL_Texture* capture_texture[2];
+	int capture_texture_w[2];
+	int capture_texture_h[2];
+	int capture_next_slot;
 	SDL_Texture* target;
 	SDL_Texture* effect;
 	SDL_Texture* overlay;
@@ -794,6 +798,13 @@ void PLAT_quitVideo(void) {
 	if (vid.target_layer4) SDL_DestroyTexture(vid.target_layer4);
 	if (vid.target_layer5) SDL_DestroyTexture(vid.target_layer5);
 	if (vid.stream_layer1) SDL_DestroyTexture(vid.stream_layer1);
+	for (int i = 0; i < 2; i++) {
+		if (vid.capture_texture[i]) SDL_DestroyTexture(vid.capture_texture[i]);
+		vid.capture_texture[i] = NULL;
+		vid.capture_texture_w[i] = 0;
+		vid.capture_texture_h[i] = 0;
+	}
+	vid.capture_next_slot = 0;
 
 	// Ensure all pending GL operations complete before destroying renderer/context
 	SDL_RenderFlush(vid.renderer);
@@ -1194,6 +1205,61 @@ void PLAT_drawOnLayer(SDL_Surface *inputSurface, int x, int y, int w, int h, flo
     SDL_DestroyTexture(tempTexture);
 }
 
+void PLAT_drawOnLayerTexture(SDL_Texture *inputTexture, int x, int y, int w, int h, float brightness, bool maintainAspectRatio,int layer) {
+    if (!inputTexture || !vid.target_layer1 || !vid.renderer) return;
+
+    int tex_w = 0, tex_h = 0;
+    if (SDL_QueryTexture(inputTexture, NULL, NULL, &tex_w, &tex_h) != 0) return;
+
+    switch (layer)
+	{
+	case 1:
+		SDL_SetRenderTarget(vid.renderer, vid.target_layer1);
+		break;
+	case 2:
+		SDL_SetRenderTarget(vid.renderer, vid.target_layer2);
+		break;
+	case 3:
+		SDL_SetRenderTarget(vid.renderer, vid.target_layer3);
+		break;
+	case 4:
+		SDL_SetRenderTarget(vid.renderer, vid.target_layer4);
+		break;
+	case 5:
+		SDL_SetRenderTarget(vid.renderer, vid.target_layer5);
+		break;
+	default:
+		SDL_SetRenderTarget(vid.renderer, vid.target_layer1);
+		break;
+	}
+
+    SDL_SetTextureBlendMode(inputTexture, SDL_BLENDMODE_NONE);
+
+    Uint8 r = 255, g = 255, b = 255;
+    if (brightness < 1.0f) {
+        r = g = b = (Uint8)(255 * brightness);
+    }
+
+    SDL_SetTextureColorMod(inputTexture, r, g, b);
+
+    SDL_Rect srcRect = { 0, 0, tex_w, tex_h };
+    SDL_Rect dstRect = { x, y, w, h };
+
+    if (maintainAspectRatio) {
+        float aspectRatio = (float)tex_w / (float)tex_h;
+
+        if (w / (float)h > aspectRatio) {
+            dstRect.w = (int)(h * aspectRatio);
+        } else {
+            dstRect.h = (int)(w / aspectRatio);
+        }
+    }
+
+    SDL_RenderCopy(vid.renderer, inputTexture, &srcRect, &dstRect);
+    SDL_SetTextureColorMod(inputTexture, 255, 255, 255);
+    SDL_SetRenderTarget(vid.renderer, NULL);
+}
+
 
 void PLAT_animateSurface(
 	SDL_Surface *inputSurface,
@@ -1255,6 +1321,58 @@ void PLAT_animateSurface(
 	}
 
 	SDL_DestroyTexture(tempTexture);
+}
+
+void PLAT_animateSurfaceTexture(
+	SDL_Texture *inputTexture,
+	int x, int y,
+	int target_x, int target_y,
+	int w, int h,
+	int duration_ms,
+	int start_opacity,
+	int target_opacity,
+	int layer
+) {
+	if (!inputTexture || !vid.target_layer2 || !vid.renderer) return;
+
+	int tex_w = 0, tex_h = 0;
+	if (SDL_QueryTexture(inputTexture, NULL, NULL, &tex_w, &tex_h) != 0) return;
+
+	SDL_SetTextureBlendMode(inputTexture, SDL_BLENDMODE_BLEND);
+
+	const int fps = 60;
+	const int frame_delay = 1000 / fps;
+	const int total_frames = duration_ms / frame_delay;
+
+	for (int frame = 0; frame <= total_frames; ++frame) {
+		float t = (float)frame / total_frames;
+
+		int current_x = x + (int)((target_x - x) * t);
+		int current_y = y + (int)((target_y - y) * t);
+
+		int current_opacity = start_opacity + (int)((target_opacity - start_opacity) * t);
+		if (current_opacity < 0) current_opacity = 0;
+		if (current_opacity > 255) current_opacity = 255;
+
+		SDL_SetTextureAlphaMod(inputTexture, current_opacity);
+
+		if (layer == 0)
+			SDL_SetRenderTarget(vid.renderer, vid.target_layer2);
+		else
+			SDL_SetRenderTarget(vid.renderer, vid.target_layer4);
+
+		SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 0);
+		SDL_RenderClear(vid.renderer);
+
+		SDL_Rect srcRect = { 0, 0, tex_w, tex_h };
+		SDL_Rect dstRect = { current_x, current_y, w, h };
+		SDL_RenderCopy(vid.renderer, inputTexture, &srcRect, &dstRect);
+
+		SDL_SetRenderTarget(vid.renderer, NULL);
+		PLAT_GPU_Flip();
+	}
+
+	SDL_SetTextureAlphaMod(inputTexture, 255);
 }
 
 int PLAT_textShouldScroll(TTF_Font* font, const char* in_name,int max_width, SDL_mutex* fontMutex) {
@@ -1466,6 +1584,41 @@ void PLAT_animateSurfaceOpacity(
 	SDL_DestroyTexture(tempTexture);
 }
 
+void PLAT_animateSurfaceTextureOpacity(SDL_Texture *inputTexture, int x, int y, int w, int h,
+	int start_opacity, int target_opacity, int duration_ms, int layer) {
+	if (!inputTexture || !vid.renderer) return;
+
+	SDL_SetTextureBlendMode(inputTexture, SDL_BLENDMODE_BLEND);
+
+	const int fps = 60;
+	const int frame_delay = 1000 / fps;
+	const int total_frames = duration_ms / frame_delay;
+
+	SDL_Texture* target_layer = (layer == 0) ? vid.target_layer2 : vid.target_layer4;
+	if (!target_layer) return;
+
+	for (int frame = 0; frame <= total_frames; ++frame) {
+		float t = (float)frame / total_frames;
+		int current_opacity = start_opacity + (int)((target_opacity - start_opacity) * t);
+		if (current_opacity < 0) current_opacity = 0;
+		if (current_opacity > 255) current_opacity = 255;
+
+		SDL_SetTextureAlphaMod(inputTexture, current_opacity);
+		SDL_SetRenderTarget(vid.renderer, target_layer);
+		SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 0);
+		SDL_RenderClear(vid.renderer);
+
+		SDL_Rect dstRect = { x, y, w, h };
+		SDL_RenderCopy(vid.renderer, inputTexture, NULL, &dstRect);
+
+		SDL_SetRenderTarget(vid.renderer, NULL);
+		vid.blit = 0;
+		PLAT_flip(vid.screen,0);
+	}
+
+	SDL_SetTextureAlphaMod(inputTexture, 255);
+}
+
 SDL_Surface* PLAT_captureRendererToSurface() {
 	if (!vid.renderer) return NULL;
 
@@ -1496,6 +1649,76 @@ SDL_Surface* PLAT_captureRendererToSurface() {
 
 	SDL_SetSurfaceBlendMode(surface, SDL_BLENDMODE_NONE);
 	return surface;
+}
+
+SDL_Texture* PLAT_captureRendererToTexture() {
+	if (!vid.renderer) return NULL;
+
+	int width = 0, height = 0;
+	if (SDL_GetRendererOutputSize(vid.renderer, &width, &height) != 0 || width <= 0 || height <= 0) return NULL;
+
+	// Two reusable target textures: a redraw can hold the old and new screen at once.
+	int slot = vid.capture_next_slot & 1;
+	vid.capture_next_slot = slot ^ 1;
+
+	SDL_Texture* texture = vid.capture_texture[slot];
+	if (texture && (vid.capture_texture_w[slot] != width || vid.capture_texture_h[slot] != height)) {
+		SDL_DestroyTexture(texture);
+		texture = NULL;
+		vid.capture_texture[slot] = NULL;
+	}
+	if (!texture) {
+		texture = SDL_CreateTexture(vid.renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, width, height);
+		if (!texture) {
+			LOG_error("Failed to create capture texture: %s\n", SDL_GetError());
+			return NULL;
+		}
+		vid.capture_texture[slot] = texture;
+		vid.capture_texture_w[slot] = width;
+		vid.capture_texture_h[slot] = height;
+	}
+
+	SDL_Texture* previous_target = SDL_GetRenderTarget(vid.renderer);
+	if (SDL_SetRenderTarget(vid.renderer, texture) != 0) {
+		LOG_error("Failed to set capture render target: %s\n", SDL_GetError());
+		return NULL;
+	}
+
+	// Opaque black base: the CPU capture forces every pixel's alpha to 255.
+	Uint8 dr, dg, db, da;
+	SDL_GetRenderDrawColor(vid.renderer, &dr, &dg, &db, &da);
+	SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 255);
+	int ok = SDL_RenderClear(vid.renderer) == 0;
+	SDL_SetRenderDrawColor(vid.renderer, dr, dg, db, da);
+	if (ok) ok = SDL_RenderCopy(vid.renderer, vid.target_layer1, NULL, NULL) == 0;
+	if (ok) ok = SDL_RenderCopy(vid.renderer, vid.target_layer2, NULL, NULL) == 0;
+	if (ok) ok = SDL_RenderCopy(vid.renderer, vid.stream_layer1, NULL, NULL) == 0;
+	if (ok) ok = SDL_RenderCopy(vid.renderer, vid.target_layer3, NULL, NULL) == 0;
+	if (ok) ok = SDL_RenderCopy(vid.renderer, vid.target_layer4, NULL, NULL) == 0;
+	if (ok) ok = SDL_RenderCopy(vid.renderer, vid.target_layer5, NULL, NULL) == 0;
+
+	if (ok && access("/tmp/capcheck", F_OK) == 0) {
+		// test only: compare the texture with the CPU capture of the back buffer
+		SDL_Surface* t = SDL_CreateRGBSurfaceWithFormat(0, width, height, 32, SDL_PIXELFORMAT_ARGB8888);
+		SDL_RenderReadPixels(vid.renderer, NULL, SDL_PIXELFORMAT_ARGB8888, t->pixels, t->pitch);
+		SDL_SetRenderTarget(vid.renderer, previous_target);
+		SDL_Surface* c = PLAT_captureRendererToSurface();
+		long diff = 0, maxd = 0;
+		Uint32* a = t->pixels; Uint32* b = c->pixels;
+		for (int i = 0; i < width * height; i++) if (a[i] != b[i]) {
+			diff++;
+			for (int k = 0; k < 32; k += 8) { long d = labs((long)((a[i] >> k) & 255) - (long)((b[i] >> k) & 255)); if (d > maxd) maxd = d; }
+		}
+		LOG_info("CAPCHECK diff_pixels %ld of %d max_channel_diff %ld\n", diff, width * height, maxd);
+		SDL_FreeSurface(t); SDL_FreeSurface(c);
+	}
+	if (SDL_SetRenderTarget(vid.renderer, previous_target) != 0) ok = 0;
+	if (!ok) {
+		LOG_error("Failed to capture renderer to texture: %s\n", SDL_GetError());
+		return NULL;
+	}
+
+	return texture;
 }
 
 static float anim_ease(float t, int easing, float intensity) {
@@ -1608,6 +1831,84 @@ void PLAT_animateAndFadeSurface(
 
 	SDL_DestroyTexture(moveTexture);
 	if (fadeTexture) SDL_DestroyTexture(fadeTexture);
+}
+
+void PLAT_animateAndFadeSurfaceTexture(
+	SDL_Texture *inputTexture,
+	int x, int y, int target_x, int target_y, int w, int h, int duration_ms,
+	SDL_Texture *fadeTexture,
+	int fade_x, int fade_y, int fade_target_x, int fade_target_y, int fade_w, int fade_h,
+	int start_opacity, int target_opacity, int layer,
+	int input_easing, int fade_easing, int intensity
+) {
+	if (!inputTexture || !vid.renderer) return;
+
+	int input_w = 0, input_h = 0;
+	if (SDL_QueryTexture(inputTexture, NULL, NULL, &input_w, &input_h) != 0) return;
+
+	SDL_SetTextureBlendMode(inputTexture, SDL_BLENDMODE_NONE);
+	if (fadeTexture) SDL_SetTextureBlendMode(fadeTexture, SDL_BLENDMODE_BLEND);
+
+	const int fps = 60;
+	const int frame_delay = 1000 / fps;
+	const int total_frames = duration_ms / frame_delay;
+
+	Uint32 start_time = SDL_GetTicks();
+	(void)start_time;
+
+	for (int frame = 0; frame <= total_frames; ++frame) {
+		float t = (float)frame / total_frames;
+		float t_input = anim_ease(t, input_easing, (float)intensity);
+		float t_fade  = anim_ease(t, fade_easing, (float)intensity);
+
+		int current_x = x + (int)((target_x - x) * t_input);
+		int current_y = y + (int)((target_y - y) * t_input);
+
+		int current_opacity = start_opacity + (int)((target_opacity - start_opacity) * t);
+		if (current_opacity < 0) current_opacity = 0;
+		if (current_opacity > 255) current_opacity = 255;
+
+		switch (layer)
+		{
+		case 1:
+			SDL_SetRenderTarget(vid.renderer, vid.target_layer1);
+			break;
+		case 2:
+			SDL_SetRenderTarget(vid.renderer, vid.target_layer2);
+			break;
+		case 3:
+			SDL_SetRenderTarget(vid.renderer, vid.target_layer3);
+			break;
+		case 4:
+			SDL_SetRenderTarget(vid.renderer, vid.target_layer4);
+			break;
+		case 5:
+			SDL_SetRenderTarget(vid.renderer, vid.target_layer5);
+			break;
+		default:
+			SDL_SetRenderTarget(vid.renderer, vid.target_layer1);
+			break;
+		}
+		SDL_SetRenderDrawColor(vid.renderer, 0, 0, 0, 0);
+		SDL_RenderClear(vid.renderer);
+
+		SDL_Rect moveSrcRect = { 0, 0, input_w, input_h };
+		SDL_Rect moveDstRect = { current_x, current_y, w, h };
+		SDL_RenderCopy(vid.renderer, inputTexture, &moveSrcRect, &moveDstRect);
+
+		if (fadeTexture) {
+			SDL_SetTextureAlphaMod(fadeTexture, current_opacity);
+			int fade_current_x = fade_x + (int)((fade_target_x - fade_x) * t_fade);
+			int fade_current_y = fade_y + (int)((fade_target_y - fade_y) * t_fade);
+			SDL_Rect fadeDstRect = { fade_current_x, fade_current_y, fade_w, fade_h };
+			SDL_RenderCopy(vid.renderer, fadeTexture, NULL, &fadeDstRect);
+		}
+
+		SDL_SetRenderTarget(vid.renderer, NULL);
+		PLAT_GPU_Flip();
+	}
+
+	if (fadeTexture) SDL_SetTextureAlphaMod(fadeTexture, 255);
 }
 
 void PLAT_setEffect(int next_type) {
