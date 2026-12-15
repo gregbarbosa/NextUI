@@ -1625,6 +1625,17 @@ SDL_Rect GFX_blitScaleToFill(SDL_Surface *src, SDL_Surface *dst)
 }
 
 ///////////////////////////////
+// Rounded corners only touch the four radius x radius corner squares: in the
+// middle rows dy is 0 and in the middle columns dx is 0, so dx*dx + dy*dy can
+// never exceed radius*radius there. This steps past that middle span.
+static inline int roundedCornerNext(int i, int beg, int end, int radius)
+{
+	int next = i + 1;
+	if (next >= beg + radius && next < end - radius)
+		return end - radius;
+	return next;
+}
+
 void GFX_ApplyRoundedCorners16(SDL_Surface *surface, SDL_Rect *rect, int radius)
 {
 	if (!surface || radius == 0)
@@ -1648,9 +1659,9 @@ void GFX_ApplyRoundedCorners16(SDL_Surface *surface, SDL_Rect *rect, int radius)
 	const int xEnd = target.x + target.w;
 	const int yBeg = target.y;
 	const int yEnd = target.y + target.h;
-	for (int y = yBeg; y < yEnd; ++y)
+	for (int y = yBeg; y < yEnd; y = roundedCornerNext(y, yBeg, yEnd, radius))
 	{
-		for (int x = xBeg; x < xEnd; ++x)
+		for (int x = xBeg; x < xEnd; x = roundedCornerNext(x, xBeg, xEnd, radius))
 		{
 			int dx = (x < xBeg + radius) ? xBeg + radius - x : (x >= xEnd - radius) ? x - (xEnd - radius - 1)
 																					: 0;
@@ -1681,9 +1692,9 @@ void GFX_ApplyRoundedCorners(SDL_Surface *surface, SDL_Rect *rect, int radius)
 	const int xEnd = target.x + target.w;
 	const int yBeg = target.y;
 	const int yEnd = target.y + target.h;
-	for (int y = yBeg; y < yEnd; ++y)
+	for (int y = yBeg; y < yEnd; y = roundedCornerNext(y, yBeg, yEnd, radius))
 	{
-		for (int x = xBeg; x < xEnd; ++x)
+		for (int x = xBeg; x < xEnd; x = roundedCornerNext(x, xBeg, xEnd, radius))
 		{
 			int dx = (x < xBeg + radius) ? xBeg + radius - x : (x >= xEnd - radius) ? x - (xEnd - radius - 1)
 																					: 0;
@@ -1716,9 +1727,9 @@ void GFX_ApplyRoundedCorners_4444(SDL_Surface *surface, SDL_Rect *rect, int radi
 	const int xEnd = target.x + target.w;
 	const int yBeg = target.y;
 	const int yEnd = target.y + target.h;
-	for (int y = yBeg; y < yEnd; ++y)
+	for (int y = yBeg; y < yEnd; y = roundedCornerNext(y, yBeg, yEnd, radius))
 	{
-		for (int x = xBeg; x < xEnd; ++x)
+		for (int x = xBeg; x < xEnd; x = roundedCornerNext(x, xBeg, xEnd, radius))
 		{
 			int dx = (x < xBeg + radius) ? xBeg + radius - x : (x >= xEnd - radius) ? x - (xEnd - radius - 1)
 																					: 0;
@@ -1753,9 +1764,9 @@ void GFX_ApplyRoundedCorners_8888(SDL_Surface *surface, SDL_Rect *rect, int radi
 	const int yBeg = target.y;
 	const int yEnd = target.y + target.h;
 
-	for (int y = yBeg; y < yEnd; ++y)
+	for (int y = yBeg; y < yEnd; y = roundedCornerNext(y, yBeg, yEnd, radius))
 	{
-		for (int x = xBeg; x < xEnd; ++x)
+		for (int x = xBeg; x < xEnd; x = roundedCornerNext(x, xBeg, xEnd, radius))
 		{
 			int dx = (x < xBeg + radius) ? xBeg + radius - x : (x >= xEnd - radius) ? x - (xEnd - radius - 1)
 																					: 0;
