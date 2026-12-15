@@ -247,7 +247,6 @@ static Settings DefaultSettings = {
 	.displaycal_blue_gain = DISPLAYCAL_DEFAULT_BLUE_GAIN,
 };
 static Settings* settings;
-static int se_trace = 0;
 static int settings_initializing = 0;
 static int disp_fd = -1;
 static int displaycal_have_applied = 0;
@@ -330,18 +329,11 @@ static void applyDisplayCalDefaultsForDevice(Settings *target) {
 
 static inline void SaveSettings(void) {
 	if (settings_initializing) return;
-	int trace = se_trace;
-	uint64_t t_save = trace ? PERF_NOW() : 0;
 	int fd = open(SettingsPath, O_CREAT|O_WRONLY, 0644);
 	if (fd>=0) {
 		write(fd, settings, shm_size);
 		close(fd);
-		if (trace) {
-			PERF_LOG("se_save_write", PERF_MS(t_save));
-			t_save = PERF_NOW();
-		}
 		sync();
-		if (trace) PERF_LOG("se_save_sync", PERF_MS(t_save));
 	}
 }
 
@@ -572,7 +564,6 @@ void InitSettings(void) {
 	}
 
 	// This will implicitly update all other settings based on FN switch state
-	se_trace = 1;
 	// Apply all settings once without writing the file for each one, then
 	// save once if loading or applying changed anything.
 	Settings* before = malloc(shm_size);
@@ -583,7 +574,6 @@ void InitSettings(void) {
 	if (!before || memcmp(before, settings, shm_size) != 0) need_save = 1;
 	free(before);
 	if (need_save) SaveSettings();
-	se_trace = 0;
 }
 int InitializedSettings(void) {
 	return (settings != NULL);
