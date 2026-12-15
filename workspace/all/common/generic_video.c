@@ -1088,9 +1088,10 @@ void applyRoundedCorners(SDL_Surface* surface, SDL_Rect* rect, int radius) {
 	const int xEnd = target.x + target.w;
 	const int yBeg = target.y;
 	const int yEnd = target.y + target.h;
-	for (int y = yBeg; y < yEnd; ++y)
+	// Only the corner squares can change; see roundedCornerNext() in api.c.
+	for (int y = yBeg; y < yEnd; y = (y + 1 >= yBeg + radius && y + 1 < yEnd - radius) ? yEnd - radius : y + 1)
 	{
-		for (int x = xBeg; x < xEnd; ++x) {
+		for (int x = xBeg; x < xEnd; x = (x + 1 >= xBeg + radius && x + 1 < xEnd - radius) ? xEnd - radius : x + 1) {
             int dx = (x < xBeg + radius) ? xBeg + radius - x : (x >= xEnd - radius) ? x - (xEnd - radius - 1) : 0;
             int dy = (y < yBeg + radius) ? yBeg + radius - y : (y >= yEnd - radius) ? y - (yEnd - radius - 1) : 0;
             if (dx * dx + dy * dy > radius * radius) {
@@ -1477,23 +1478,20 @@ SDL_Surface* PLAT_captureRendererToSurface() {
 		return NULL;
 	}
 
-	Uint32 black = SDL_MapRGBA(surface->format, 0, 0, 0, 255);
-	SDL_FillRect(surface, NULL, black);
-
 	if (SDL_RenderReadPixels(vid.renderer, NULL, SDL_PIXELFORMAT_ARGB8888, surface->pixels, surface->pitch) != 0) {
 		LOG_error("Failed to read pixels from renderer: %s\n", SDL_GetError());
 		SDL_FreeSurface(surface);
 		return NULL;
 	}
 
-	// remove transparancy
+	// remove transparency: the surface is ARGB8888, so set the alpha bits
+	// directly instead of a SDL_GetRGBA/SDL_MapRGBA round trip per pixel
 	Uint32* pixels = (Uint32*)surface->pixels;
+	const Uint32 amask = surface->format->Amask;
 	int total_pixels = (surface->pitch / 4) * surface->h;
 
 	for (int i = 0; i < total_pixels; i++) {
-		Uint8 r, g, b, a;
-		SDL_GetRGBA(pixels[i], surface->format, &r, &g, &b, &a);
-		pixels[i] = SDL_MapRGBA(surface->format, r, g, b, 255);
+		pixels[i] |= amask;
 	}
 
 	SDL_SetSurfaceBlendMode(surface, SDL_BLENDMODE_NONE);
