@@ -669,15 +669,87 @@ int PLAT_setDateTime(int y, int m, int d, int h, int i, int s) {
 #define MAX_LINE_LENGTH 200
 #define ZONE_PATH "/usr/share/zoneinfo"
 #define ZONE_TAB_PATH ZONE_PATH "/zone.tab"
+#define SYSTEM_CONFIG_PATH "/etc/config/system"
 
 static char cached_timezones[MAX_TIMEZONES][MAX_TZ_LENGTH];
 static int cached_tz_count = -1;
+static bool cached_tz_ready = false;
 
 int compare_timezones(const void *a, const void *b) {
     return strcmp((const char *)a, (const char *)b);
 }
 
-void PLAT_initTimezones() {
+static unsigned int tzHash(const char *s) {
+    unsigned int hash = 2166136261u;
+    while (*s) {
+        hash ^= (unsigned char)*s++;
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
+static void trimConfigValue(char *value) {
+    size_t len = strlen(value);
+    while (len > 0 && (value[len - 1] == '\n' || value[len - 1] == '\r' ||
+                       value[len - 1] == ' ' || value[len - 1] == '\t')) {
+        value[--len] = '\0';
+    }
+    if (len >= 2 && ((value[0] == '\'' && value[len - 1] == '\'') ||
+                     (value[0] == '"' && value[len - 1] == '"'))) {
+        memmove(value, value + 1, len - 2);
+        value[len - 2] = '\0';
+    }
+}
+
+static void readSystemTimezone(char *zonename, size_t size, bool *has_legacy_timezone) {
+    zonename[0] = '\0';
+    if (has_legacy_timezone) {
+        *has_legacy_timezone = false;
+    }
+
+    FILE *file = fopen(SYSTEM_CONFIG_PATH, "r");
+    if (!file) {
+        return;
+    }
+
+    char line[MAX_LINE_LENGTH];
+    bool in_system = false;
+    while (fgets(line, sizeof(line), file)) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t') {
+            p++;
+        }
+        if (strncmp(p, "config", 6) == 0 && (p[6] == ' ' || p[6] == '\t' || p[6] == '\0')) {
+            char type[64];
+            if (in_system) {
+                break; // Only the first system section
+            }
+            if (sscanf(p + 6, "%63s", type) == 1) {
+                in_system = (strcmp(type, "system") == 0);
+            }
+            continue;
+        }
+        if (!in_system) {
+            continue;
+        }
+        if (strncmp(p, "option", 6) == 0 && (p[6] == ' ' || p[6] == '\t')) {
+            char key[64];
+            char value[MAX_LINE_LENGTH];
+            if (sscanf(p + 6, "%63s %199[^\n]", key, value) == 2) {
+                if (strcmp(key, "zonename") == 0) {
+                    trimConfigValue(value);
+                    strncpy(zonename, value, size - 1);
+                    zonename[size - 1] = '\0';
+                } else if (strcmp(key, "timezone") == 0 && has_legacy_timezone) {
+                    *has_legacy_timezone = true;
+                }
+            }
+        }
+    }
+    fclose(file);
+}
+
+static void loadTimezones() {
     if (cached_tz_count != -1) { // Already initialized
         return;
     }
@@ -690,6 +762,10 @@ void PLAT_initTimezones() {
     
     char line[MAX_LINE_LENGTH];
     cached_tz_count = 0;
+    int seen[1024];
+    for (int i = 0; i < 1024; i++) {
+        seen[i] = -1;
+    }
     
     while (fgets(line, sizeof(line), file)) {
         // Skip comment lines
@@ -707,17 +783,20 @@ void PLAT_initTimezones() {
         if (!token) continue;
         
         // Check for duplicates before adding
+        unsigned int slot = tzHash(token) & 1023u;
         int duplicate = 0;
-        for (int i = 0; i < cached_tz_count; i++) {
-            if (strcmp(cached_timezones[i], token) == 0) {
+        while (seen[slot] != -1) {
+            if (strcmp(cached_timezones[seen[slot]], token) == 0) {
                 duplicate = 1;
                 break;
             }
+            slot = (slot + 1) & 1023u;
         }
         
         if (!duplicate && cached_tz_count < MAX_TIMEZONES) {
             strncpy(cached_timezones[cached_tz_count], token, MAX_TZ_LENGTH - 1);
             cached_timezones[cached_tz_count][MAX_TZ_LENGTH - 1] = '\0'; // Ensure null-termination
+            seen[slot] = cached_tz_count;
             cached_tz_count++;
         }
     }
@@ -728,7 +807,25 @@ void PLAT_initTimezones() {
     qsort(cached_timezones, cached_tz_count, MAX_TZ_LENGTH, compare_timezones);
 }
 
+void PLAT_initTimezones() {
+    if (cached_tz_count != -1 || cached_tz_ready) { // Already initialized
+        return;
+    }
+    if (access(ZONE_TAB_PATH, R_OK) != 0) {
+        LOG_info("Error opening file %s\n", ZONE_TAB_PATH);
+        return;
+    }
+    // Read zone.tab only when the timezone list is requested.
+    cached_tz_ready = true;
+}
+
 void PLAT_getTimezones(char timezones[MAX_TIMEZONES][MAX_TZ_LENGTH], int *tz_count) {
+    if (!cached_tz_ready) {
+        LOG_warn("Error: Timezones not initialized. Call PLAT_initTimezones first.\n");
+        *tz_count = 0;
+        return;
+    }
+    loadTimezones();
     if (cached_tz_count == -1) {
         LOG_warn("Error: Timezones not initialized. Call PLAT_initTimezones first.\n");
         *tz_count = 0;
@@ -740,39 +837,41 @@ void PLAT_getTimezones(char timezones[MAX_TIMEZONES][MAX_TZ_LENGTH], int *tz_cou
 }
 
 char *PLAT_getCurrentTimezone() {
-
 	char *output = (char *)malloc(256);
 	if (!output) {
-		return false;
+		return NULL;
 	}
-	FILE *fp = popen("uci get system.@system[0].zonename", "r");
-	if (!fp) {
-		free(output);
-		return false;
-	}
-	fgets(output, 256, fp);
-	pclose(fp);
+	readSystemTimezone(output, 256, NULL);
 	trimTrailingNewlines(output);
 
 	return output;
 }
 
 void PLAT_setCurrentTimezone(const char* tz) {
-	if (cached_tz_count == -1) {
+	if (!cached_tz_ready) {
 		LOG_warn("Error: Timezones not initialized. Call PLAT_initTimezones first.\n");
         return;
     }
 
-	// This makes it permanent
-	char *zonename = (char *)malloc(256);
-	if (!zonename)
-		return;
-	snprintf(zonename, 256, "uci set system.@system[0].zonename=\"%s\"", tz);
-	system(zonename);
-	//system("uci set system.@system[0].zonename=\"Europe/Berlin\"");
-	system("uci del -q system.@system[0].timezone");
-	system("uci commit system");
-	free(zonename);
+	char current[256];
+	bool has_legacy_timezone = false;
+	readSystemTimezone(current, sizeof(current), &has_legacy_timezone);
+	bool same_timezone = tz && current[0] != '\0' && strcmp(current, tz) == 0;
+
+	if (!same_timezone) {
+		// This makes it permanent
+		char *zonename = (char *)malloc(256);
+		if (!zonename)
+			return;
+		snprintf(zonename, 256, "uci set system.@system[0].zonename=\"%s\"", tz);
+		system(zonename);
+		//system("uci set system.@system[0].zonename=\"Europe/Berlin\"");
+		free(zonename);
+	}
+	if (!same_timezone || has_legacy_timezone) {
+		system("uci del -q system.@system[0].timezone");
+		system("uci commit system");
+	}
 
 	// This fixes the timezone until the next reboot
 	char *tz_path = (char *)malloc(256);
@@ -790,6 +889,8 @@ void PLAT_setCurrentTimezone(const char* tz) {
 	free(tz_path);
 
 	// apply timezone to kernel
+	// Always sync the kernel timezone: vfat file times depend on it and
+	// nothing else is known to set it after boot.
 	system("date -k");
 }
 
