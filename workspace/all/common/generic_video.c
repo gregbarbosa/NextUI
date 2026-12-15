@@ -1792,10 +1792,6 @@ void runShaderPass(ShaderPass * shader_pass, GLuint src_texture,
 
 	const GLuint shader_program_handle = shader_program->shader_p;
 
-	while ((pre_err = glGetError()) != GL_NO_ERROR) {
-		(void)pre_err;
-	}
-
 	if (max_tex_size == 0) {
 		glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex_size);
 		if (max_tex_size <= 0) {
@@ -1885,7 +1881,9 @@ void runShaderPass(ShaderPass * shader_pass, GLuint src_texture,
 			*target_texture = 0;
 			shader_pass->target_updated = 1;
 		}
+		int target_changed = 0;
 		if (*target_texture==0 || shader_pass->target_updated || reloadShaderTextures) {
+			target_changed = 1;
 
 			// if(target_texture) {
 			// 	glDeleteTextures(1,target_texture);
@@ -1908,18 +1906,28 @@ void runShaderPass(ShaderPass * shader_pass, GLuint src_texture,
         // Always bind before attaching to avoid stale state after swaps
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
 
-		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *target_texture, 0);
-
-		GLenum  err = glGetError();
-		if (err != GL_NO_ERROR) {
-			LOG_error("Framebuffer error: %d\n", err);
-			LOG_info("Failed to bind framebuffer with texture %u\n", *target_texture);
+		// glGetError and glCheckFramebufferStatus can stall the GPU pipeline,
+		// so only check when the target texture was (re)allocated.
+		if (target_changed) {
+			while ((pre_err = glGetError()) != GL_NO_ERROR) {
+				(void)pre_err;
+			}
 		}
 
-        GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-        if (status != GL_FRAMEBUFFER_COMPLETE) {
-            LOG_error("Framebuffer incomplete: 0x%X\n", status);
-        }
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *target_texture, 0);
+
+		if (target_changed) {
+			GLenum  err = glGetError();
+			if (err != GL_NO_ERROR) {
+				LOG_error("Framebuffer error: %d\n", err);
+				LOG_info("Failed to bind framebuffer with texture %u\n", *target_texture);
+			}
+
+			GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+			if (status != GL_FRAMEBUFFER_COMPLETE) {
+				LOG_error("Framebuffer incomplete: 0x%X\n", status);
+			}
+		}
 
     } else {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
