@@ -320,9 +320,14 @@ SDL_Surface* GFX_init(int mode);
 #define GFX_drawOnLayer PLAT_drawOnLayer //(SDL_Surface *inputSurface,int x, int y)
 #define GFX_clearLayers PLAT_clearLayers //(SDL_Surface *inputSurface,int x, int y)
 #define GFX_captureRendererToSurface PLAT_captureRendererToSurface //(void)
+#define GFX_captureRendererToTexture PLAT_captureRendererToTexture //(void)
+#define GFX_drawOnLayerTexture PLAT_drawOnLayerTexture //(SDL_Texture *inputTexture,int x, int y)
 #define GFX_animateSurface PLAT_animateSurface //(SDL_Surface *inputSurface,int x, int y)
+#define GFX_animateSurfaceTexture PLAT_animateSurfaceTexture //(SDL_Texture *inputTexture,int x, int y)
 #define GFX_animateSurfaceOpacity PLAT_animateSurfaceOpacity //(SDL_Surface *inputSurface,int x, int y)
+#define GFX_animateSurfaceTextureOpacity PLAT_animateSurfaceTextureOpacity //(SDL_Texture *inputTexture,int x, int y)
 #define GFX_animateAndFadeSurface PLAT_animateAndFadeSurface //(SDL_Surface *inputSurface,int x, int y)
+#define GFX_animateAndFadeSurfaceTexture PLAT_animateAndFadeSurfaceTexture //(SDL_Texture *inputTexture,int x, int y)
 #define GFX_textShouldScroll PLAT_textShouldScroll // (TTF_Font* font, const char* in_name,int max_width, SDL_mutex* fontMutex);
 #define GFX_resetScrollText PLAT_resetScrollText // (void);
 #define GFX_scrollTextTexture PLAT_scrollTextTexture // (TTF_Font* font, const char* in_name,int x, int y, int w, int h, SDL_Color color, float transparency, SDL_mutex* fontMutex);
@@ -675,8 +680,10 @@ void PLAT_setOverlay(const char* filename, const char* tag);
 void PLAT_setOffsetX(int x);
 void PLAT_setOffsetY(int y);
 void PLAT_drawOnLayer(SDL_Surface *inputSurface, int x, int y, int w, int h, float brightness, bool maintainAspectRatio,int layer);
+void PLAT_drawOnLayerTexture(SDL_Texture *inputTexture, int x, int y, int w, int h, float brightness, bool maintainAspectRatio,int layer);
 void PLAT_clearLayers(int layer);
 SDL_Surface* PLAT_captureRendererToSurface();
+SDL_Texture* PLAT_captureRendererToTexture();
 
 // Notification overlay for GL rendering (rendered on top of game during PLAT_GL_Swap)
 void PLAT_setNotificationSurface(SDL_Surface* surface, int x, int y);
@@ -684,6 +691,16 @@ void PLAT_clearNotificationSurface(void);
 
 void PLAT_animateSurface(
 	SDL_Surface *inputSurface,
+	int x, int y,
+	int target_x, int target_y,
+	int w, int h,
+	int duration_ms,
+	int start_opacity,
+	int target_opacity,
+	int layer
+);
+void PLAT_animateSurfaceTexture(
+	SDL_Texture *inputTexture,
 	int x, int y,
 	int target_x, int target_y,
 	int w, int h,
@@ -705,8 +722,18 @@ void PLAT_animateAndFadeSurface(
 	int start_opacity, int target_opacity, int layer,
 	int input_easing, int fade_easing, int intensity
 );
+void PLAT_animateAndFadeSurfaceTexture(
+	SDL_Texture *inputTexture,
+	int x, int y, int target_x, int target_y, int w, int h, int duration_ms,
+	SDL_Texture *fadeTexture,
+	int fade_x, int fade_y, int fade_target_x, int fade_target_y, int fade_w, int fade_h,
+	int start_opacity, int target_opacity, int layer,
+	int input_easing, int fade_easing, int intensity
+);
 
 void PLAT_animateSurfaceOpacity(SDL_Surface *inputSurface, int x, int y, int w, int h,
+	int start_opacity, int target_opacity, int duration_ms, int layer);
+void PLAT_animateSurfaceTextureOpacity(SDL_Texture *inputTexture, int x, int y, int w, int h,
 	int start_opacity, int target_opacity, int duration_ms, int layer);
 
 void PLAT_scrollTextTexture(
