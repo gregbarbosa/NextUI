@@ -3968,6 +3968,8 @@ static struct VIB_Context
 	pthread_t pt;
 	int queued_strength;
 	int strength;
+	uint32_t pulse_deadline;
+	int pulse_active;
 } vib = {0};
 static void *VIB_thread(void *arg)
 {
@@ -3976,6 +3978,11 @@ static void *VIB_thread(void *arg)
 	while (1)
 	{
 		SDL_Delay(17);
+		if (vib.pulse_active && (int32_t)(SDL_GetTicks() - vib.pulse_deadline) >= 0)
+		{
+			vib.pulse_active = 0;
+			vib.queued_strength = 0;
+		}
 		if (vib.queued_strength != vib.strength)
 		{
 			if (defer < DEFER_FRAMES && vib.queued_strength == 0)
@@ -3994,6 +4001,7 @@ static void *VIB_thread(void *arg)
 void VIB_init(void)
 {
 	vib.queued_strength = vib.strength = 0;
+	vib.pulse_active = 0;
 	spawn_thread(&vib.pt, &VIB_thread, NULL);
 	vib.initialized = 1;
 }
@@ -4025,6 +4033,14 @@ int VIB_scaleStrength(int strength)
 { // scale through 0-10 (NUM_INCREMENTS)
 	int scaled_strength = MIN_STRENGTH + (int)(strength * ((long long)(MAX_STRENGTH - MIN_STRENGTH) / NUM_INCREMENTS));
 	return scaled_strength; // between 0x0000 and 0xFFFF
+}
+
+static void VIB_singlePulseAsync(int strength, int duration_ms)
+{
+	VIB_setStrength(0);
+	VIB_setStrength(VIB_scaleStrength(strength));
+	vib.pulse_deadline = SDL_GetTicks() + duration_ms;
+	vib.pulse_active = 1;
 }
 
 void VIB_singlePulse(int strength, int duration_ms)
@@ -4125,7 +4141,7 @@ void PWR_init(void)
 	pwr.initialized = 1;
 
 	if (CFG_getHaptics())
-		VIB_singlePulse(VIB_bootStrength, VIB_bootDuration_ms);
+		VIB_singlePulseAsync(VIB_bootStrength, VIB_bootDuration_ms);
 
 	PWR_updateBatteryStatus();
 
