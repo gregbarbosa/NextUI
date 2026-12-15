@@ -97,12 +97,14 @@ static void StringArray_free(Array* self) {
 typedef struct Hash {
 	Array* keys;
 	Array* values;
-} Hash; // not really a hash
+	int sorted; // keys/values sorted by key, built lazily by Hash_get
+} Hash; // not really a hash: a sorted key list searched with bsearch
 
 static Hash* Hash_new(void) {
 	Hash* self = malloc(sizeof(Hash));
 	self->keys = Array_new();
 	self->values = Array_new();
+	self->sorted = 0;
 	return self;
 }
 static void Hash_free(Hash* self) {
@@ -113,11 +115,50 @@ static void Hash_free(Hash* self) {
 static void Hash_set(Hash* self, char* key, char* value) {
 	Array_push(self->keys, strdup(key));
 	Array_push(self->values, strdup(value));
+	self->sorted = 0;
+}
+
+typedef struct HashPair {
+	char* key;
+	char* value;
+	int order; // insertion order, so a duplicate key keeps its first value
+} HashPair;
+static int HashPair_compare(const void* a, const void* b) {
+	const HashPair* pa = a;
+	const HashPair* pb = b;
+	int cmp = strcmp(pa->key, pb->key);
+	if (cmp) return cmp;
+	return pa->order - pb->order;
+}
+static void Hash_sort(Hash* self) {
+	int count = self->keys->count;
+	HashPair* pairs = malloc(sizeof(HashPair) * (count ? count : 1));
+	for (int i=0; i<count; i++) {
+		pairs[i].key = self->keys->items[i];
+		pairs[i].value = self->values->items[i];
+		pairs[i].order = i;
+	}
+	qsort(pairs, count, sizeof(HashPair), HashPair_compare);
+	for (int i=0; i<count; i++) {
+		self->keys->items[i] = pairs[i].key;
+		self->values->items[i] = pairs[i].value;
+	}
+	free(pairs);
+	self->sorted = 1;
 }
 static char* Hash_get(Hash* self, char* key) {
-	int i = StringArray_indexOf(self->keys, key);
-	if (i==-1) return NULL;
-	return self->values->items[i];
+	if (!self->sorted) Hash_sort(self);
+	// lower-bound binary search: the first match is the first one inserted
+	int lo = 0;
+	int hi = self->keys->count;
+	while (lo < hi) {
+		int mid = lo + (hi - lo) / 2;
+		if (strcmp(self->keys->items[mid], key) < 0) lo = mid + 1;
+		else hi = mid;
+	}
+	if (lo < self->keys->count && exactMatch(self->keys->items[lo], key))
+		return self->values->items[lo];
+	return NULL;
 }
 
 ///////////////////////////////////////
@@ -262,7 +303,7 @@ static void Directory_index(Directory* self) {
                     tmp[0] = '\0';
                     char* key = line;
                     char* value = tmp + 1;
-                    Hash_set(map, key, strdup(value)); // Ensure strdup to store value properly
+                    Hash_set(map, key, value); // Hash_set copies key and value
                 }
             }
             fclose(file);
@@ -758,7 +799,7 @@ static Array* getRoms()
                     *tmp = '\0';
                     char* key = line;
                     char* value = tmp + 1;
-                    Hash_set(map, key, strdup(value)); // Ensure strdup
+                    Hash_set(map, key, value); // Hash_set copies key and value
                 }
             }
             fclose(file);
@@ -2641,7 +2682,10 @@ int main (int argc, char *argv[]) {
 			SDL_Surface *tmpOldScreen = NULL;
 			SDL_Surface * switcherSur = NULL;
 			// NOTE:22 This causes slowdown when CFG_getMenuTransitions is set to false because animationdirection turns > 0 somewhere but is never set back to 0 and so this code runs on every action, will fix later
-			if(animationdirection != ANIM_NONE || (lastScreen==SCREEN_GAMELIST && currentScreen == SCREEN_GAMESWITCHER)) {
+			// The old screen is only used by the slide transition (menu transitions on),
+			// the game start fade and the list-to-switcher animation. Reading the
+			// renderer back stalls the GPU, so skip it when nothing will use it.
+			if((animationdirection != ANIM_NONE && (CFG_getMenuTransitions() || startgame)) || (lastScreen==SCREEN_GAMELIST && currentScreen == SCREEN_GAMESWITCHER)) {
 				if(tmpOldScreen) SDL_FreeSurface(tmpOldScreen);
 				tmpOldScreen = GFX_captureRendererToSurface();
 				SDL_SetSurfaceBlendMode(tmpOldScreen,SDL_BLENDMODE_BLEND);
@@ -3274,6 +3318,11 @@ int main (int argc, char *argv[]) {
 			if(!startgame) // dont flip if game gonna start
 				GFX_flip(screen);
 
+			// both captures are full-screen (about 3 MB on the Brick) and are local
+			// to this redraw
+			if(tmpOldScreen) SDL_FreeSurface(tmpOldScreen);
+			if(switcherSur) SDL_FreeSurface(switcherSur);
+
 			dirty = 0;
 		} else if(getAnimationDraw() || folderbgchanged || thumbchanged || is_scrolling) {
 			// honestly this whole thing is here only for the scrolling text, I set it now to run this at 30fps which is enough for scrolling text, should move this to seperate animation function eventually
@@ -3378,19 +3427,15 @@ int main (int argc, char *argv[]) {
 			dirty = 0;
 		}
 		else {
-			// want to draw only if needed
-			SDL_LockMutex(bgqueueMutex);
-			SDL_LockMutex(thumbqueueMutex);
-			SDL_LockMutex(animqueueMutex);
-			if(getNeedDraw()) {
+			// want to draw only if needed. Clear the flag before the flip so a
+			// worker that sets it during the flip is not lost. Do not hold the
+			// queue mutexes here: the flip and GFX_sync wait up to a frame, and
+			// the loader threads need those mutexes between tasks.
+			if(SDL_AtomicCAS(&needDrawAtomic, 1, 0)) {
 				PLAT_GPU_Flip();
-				setNeedDraw(0);
 			} else {
 				GFX_sync();
 			}
-			SDL_UnlockMutex(animqueueMutex);
-			SDL_UnlockMutex(thumbqueueMutex);
-			SDL_UnlockMutex(bgqueueMutex);
 		}
 
 		SDL_LockMutex(frameMutex);
