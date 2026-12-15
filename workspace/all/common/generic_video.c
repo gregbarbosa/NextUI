@@ -22,6 +22,12 @@
 #include <pthread.h>
 #include <stdint.h>
 #include <math.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <linux/fb.h>
 
 #if defined(__has_feature)
 #if __has_feature(thread_sanitizer)
@@ -782,6 +788,38 @@ static void clearVideo(void) {
 	}
 }
 
+static void clearFramebuffer(void) {
+	int fd = open("/dev/fb0", O_WRONLY);
+	if (fd < 0) return;
+
+	size_t fb_size = 0;
+	struct fb_fix_screeninfo finfo;
+	struct fb_var_screeninfo vinfo;
+	if (ioctl(fd, FBIOGET_FSCREENINFO, &finfo) == 0 && finfo.smem_len > 0) {
+		fb_size = finfo.smem_len;
+	} else if (ioctl(fd, FBIOGET_VSCREENINFO, &vinfo) == 0 && vinfo.bits_per_pixel > 0) {
+		fb_size = (size_t)vinfo.xres_virtual * vinfo.yres_virtual * (vinfo.bits_per_pixel / 8);
+	}
+	if (fb_size == 0) {
+		struct stat st;
+		if (fstat(fd, &st) == 0 && st.st_size > 0) fb_size = (size_t)st.st_size;
+	}
+
+	static const char zeroes[65536] = {0};
+	size_t written = 0;
+	while (fb_size == 0 || written < fb_size) {
+		size_t chunk = sizeof(zeroes);
+		if (fb_size > 0 && fb_size - written < chunk) chunk = fb_size - written;
+		ssize_t n = write(fd, zeroes, chunk);
+		if (n <= 0) {
+			if (n < 0 && errno == EINTR) continue;
+			break;
+		}
+		written += (size_t)n;
+	}
+	close(fd);
+}
+
 void PLAT_quitVideo(void) {
 	clearVideo();
 
@@ -826,7 +864,8 @@ void PLAT_quitVideo(void) {
 	if (overlay_path) free(overlay_path);
 
 	SDL_QuitSubSystem(SDL_INIT_VIDEO);
-	system("cat /dev/zero > /dev/fb0 2>/dev/null");
+
+	clearFramebuffer();
 }
 
 void PLAT_clearVideo(SDL_Surface* screen) {
@@ -1286,13 +1325,11 @@ void PLAT_animateSurface(
 	SDL_UpdateTexture(tempTexture, NULL, inputSurface->pixels, inputSurface->pitch);
 	SDL_SetTextureBlendMode(tempTexture, SDL_BLENDMODE_BLEND);  // Enable blending for opacity
 
-	const int fps = 60;
-	const int frame_delay = 1000 / fps;
-	const int total_frames = duration_ms / frame_delay;
-
-	for (int frame = 0; frame <= total_frames; ++frame) {
-
-		float t = (float)frame / total_frames;
+	Uint32 start_time = SDL_GetTicks();
+	for (;;) {
+		Uint32 elapsed = SDL_GetTicks() - start_time;
+		float t = (duration_ms > 0) ? (float)elapsed / (float)duration_ms : 1.0f;
+		if (t > 1.0f) t = 1.0f;
 
 		int current_x = x + (int)((target_x - x) * t);
 		int current_y = y + (int)((target_y - y) * t);
@@ -1318,6 +1355,7 @@ void PLAT_animateSurface(
 
 		SDL_SetRenderTarget(vid.renderer, NULL);
 		PLAT_GPU_Flip();
+		if (t >= 1.0f) break;
 	}
 
 	SDL_DestroyTexture(tempTexture);
@@ -1340,12 +1378,11 @@ void PLAT_animateSurfaceTexture(
 
 	SDL_SetTextureBlendMode(inputTexture, SDL_BLENDMODE_BLEND);
 
-	const int fps = 60;
-	const int frame_delay = 1000 / fps;
-	const int total_frames = duration_ms / frame_delay;
-
-	for (int frame = 0; frame <= total_frames; ++frame) {
-		float t = (float)frame / total_frames;
+	Uint32 start_time = SDL_GetTicks();
+	for (;;) {
+		Uint32 elapsed = SDL_GetTicks() - start_time;
+		float t = (duration_ms > 0) ? (float)elapsed / (float)duration_ms : 1.0f;
+		if (t > 1.0f) t = 1.0f;
 
 		int current_x = x + (int)((target_x - x) * t);
 		int current_y = y + (int)((target_y - y) * t);
@@ -1370,6 +1407,7 @@ void PLAT_animateSurfaceTexture(
 
 		SDL_SetRenderTarget(vid.renderer, NULL);
 		PLAT_GPU_Flip();
+		if (t >= 1.0f) break;
 	}
 
 	SDL_SetTextureAlphaMod(inputTexture, 255);
@@ -1549,19 +1587,18 @@ void PLAT_animateSurfaceOpacity(
 	SDL_UpdateTexture(tempTexture, NULL, inputSurface->pixels, inputSurface->pitch);
 	SDL_SetTextureBlendMode(tempTexture, SDL_BLENDMODE_BLEND);
 
-	const int fps = 60;
-	const int frame_delay = 1000 / fps;
-	const int total_frames = duration_ms / frame_delay;
-
 	SDL_Texture* target_layer = (layer == 0) ? vid.target_layer2 : vid.target_layer4;
 	if (!target_layer) {
 		SDL_DestroyTexture(tempTexture);
 		return;
 	}
 
-	for (int frame = 0; frame <= total_frames; ++frame) {
+	Uint32 start_time = SDL_GetTicks();
+	for (;;) {
+		Uint32 elapsed = SDL_GetTicks() - start_time;
+		float t = (duration_ms > 0) ? (float)elapsed / (float)duration_ms : 1.0f;
+		if (t > 1.0f) t = 1.0f;
 
-		float t = (float)frame / total_frames;
 		int current_opacity = start_opacity + (int)((target_opacity - start_opacity) * t);
 		if (current_opacity < 0) current_opacity = 0;
 		if (current_opacity > 255) current_opacity = 255;
@@ -1578,7 +1615,7 @@ void PLAT_animateSurfaceOpacity(
 		// blit to 0 for normal draw
 		vid.blit = 0;
 		PLAT_flip(vid.screen,0);
-
+		if (t >= 1.0f) break;
 	}
 
 	SDL_DestroyTexture(tempTexture);
@@ -1590,15 +1627,14 @@ void PLAT_animateSurfaceTextureOpacity(SDL_Texture *inputTexture, int x, int y, 
 
 	SDL_SetTextureBlendMode(inputTexture, SDL_BLENDMODE_BLEND);
 
-	const int fps = 60;
-	const int frame_delay = 1000 / fps;
-	const int total_frames = duration_ms / frame_delay;
-
 	SDL_Texture* target_layer = (layer == 0) ? vid.target_layer2 : vid.target_layer4;
 	if (!target_layer) return;
 
-	for (int frame = 0; frame <= total_frames; ++frame) {
-		float t = (float)frame / total_frames;
+	Uint32 start_time = SDL_GetTicks();
+	for (;;) {
+		Uint32 elapsed = SDL_GetTicks() - start_time;
+		float t = (duration_ms > 0) ? (float)elapsed / (float)duration_ms : 1.0f;
+		if (t > 1.0f) t = 1.0f;
 		int current_opacity = start_opacity + (int)((target_opacity - start_opacity) * t);
 		if (current_opacity < 0) current_opacity = 0;
 		if (current_opacity > 255) current_opacity = 255;
@@ -1614,6 +1650,7 @@ void PLAT_animateSurfaceTextureOpacity(SDL_Texture *inputTexture, int x, int y, 
 		SDL_SetRenderTarget(vid.renderer, NULL);
 		vid.blit = 0;
 		PLAT_flip(vid.screen,0);
+		if (t >= 1.0f) break;
 	}
 
 	SDL_SetTextureAlphaMod(inputTexture, 255);
@@ -1769,15 +1806,12 @@ void PLAT_animateAndFadeSurface(
 		SDL_SetTextureBlendMode(fadeTexture, SDL_BLENDMODE_BLEND);
 	}
 
-	const int fps = 60;
-	const int frame_delay = 1000 / fps;
-	const int total_frames = duration_ms / frame_delay;
-
 	Uint32 start_time = SDL_GetTicks();
 
-	for (int frame = 0; frame <= total_frames; ++frame) {
-
-		float t = (float)frame / total_frames;
+	for (;;) {
+		Uint32 elapsed = SDL_GetTicks() - start_time;
+		float t = (duration_ms > 0) ? (float)elapsed / (float)duration_ms : 1.0f;
+		if (t > 1.0f) t = 1.0f;
 		float t_input = anim_ease(t, input_easing, (float)intensity);
 		float t_fade  = anim_ease(t, fade_easing, (float)intensity);
 
@@ -1826,7 +1860,7 @@ void PLAT_animateAndFadeSurface(
 
 		SDL_SetRenderTarget(vid.renderer, NULL);
 		PLAT_GPU_Flip();
-
+		if (t >= 1.0f) break;
 	}
 
 	SDL_DestroyTexture(moveTexture);
@@ -1849,15 +1883,12 @@ void PLAT_animateAndFadeSurfaceTexture(
 	SDL_SetTextureBlendMode(inputTexture, SDL_BLENDMODE_NONE);
 	if (fadeTexture) SDL_SetTextureBlendMode(fadeTexture, SDL_BLENDMODE_BLEND);
 
-	const int fps = 60;
-	const int frame_delay = 1000 / fps;
-	const int total_frames = duration_ms / frame_delay;
-
 	Uint32 start_time = SDL_GetTicks();
-	(void)start_time;
 
-	for (int frame = 0; frame <= total_frames; ++frame) {
-		float t = (float)frame / total_frames;
+	for (;;) {
+		Uint32 elapsed = SDL_GetTicks() - start_time;
+		float t = (duration_ms > 0) ? (float)elapsed / (float)duration_ms : 1.0f;
+		if (t > 1.0f) t = 1.0f;
 		float t_input = anim_ease(t, input_easing, (float)intensity);
 		float t_fade  = anim_ease(t, fade_easing, (float)intensity);
 
@@ -1906,6 +1937,7 @@ void PLAT_animateAndFadeSurfaceTexture(
 
 		SDL_SetRenderTarget(vid.renderer, NULL);
 		PLAT_GPU_Flip();
+		if (t >= 1.0f) break;
 	}
 
 	if (fadeTexture) SDL_SetTextureAlphaMod(fadeTexture, 255);
