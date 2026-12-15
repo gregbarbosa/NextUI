@@ -536,13 +536,16 @@ void InitSettings(void) {
 		settings->mute = 0;
 	}
 	// printf("brightness: %i\nspeaker: %i \n", settings->brightness, settings->speaker);
-	system("amixer");
-
-	// make sure all these volume-influencing controls are set to defaults, we will set volume with 'digital volume'
+	// make sure all these volume-influencing controls are set to defaults, we will set volume with 'digital volume'.
+	// One amixer process in batch mode instead of a shell and an amixer per control.
 	if(GetAudioSink() == AUDIO_SINK_DEFAULT) {
-		system("amixer sset 'Headphone' 0");	  // 100%
-		system("amixer sset 'digital volume' 0"); // 100%
-		system("amixer sset 'DAC Swap' Off"); // Fix L/R channels
+		FILE *am = popen("amixer -q -s", "w");
+		if (am) {
+			fputs("sset 'Headphone' 0\n", am);	  // 100%
+			fputs("sset 'digital volume' 0\n", am); // 100%
+			fputs("sset 'DAC Swap' Off\n", am); // Fix L/R channels
+			pclose(am);
+		}
 	}
 
 	// This will implicitly update all other settings based on FN switch state
