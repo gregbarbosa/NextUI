@@ -2686,15 +2686,19 @@ int main (int argc, char *argv[]) {
 
 		if(dirty) {
 			SDL_Surface *tmpOldScreen = NULL;
+			SDL_Texture *tmpOldScreenTex = NULL;
 			SDL_Surface * switcherSur = NULL;
+			SDL_Texture *switcherSurTex = NULL;
 			// NOTE:22 This causes slowdown when CFG_getMenuTransitions is set to false because animationdirection turns > 0 somewhere but is never set back to 0 and so this code runs on every action, will fix later
 			// The old screen is only used by the slide transition (menu transitions on),
 			// the game start fade and the list-to-switcher animation. Reading the
 			// renderer back stalls the GPU, so skip it when nothing will use it.
 			if((animationdirection != ANIM_NONE && (CFG_getMenuTransitions() || startgame)) || (lastScreen==SCREEN_GAMELIST && currentScreen == SCREEN_GAMESWITCHER)) {
-				if(tmpOldScreen) SDL_FreeSurface(tmpOldScreen);
-				tmpOldScreen = GFX_captureRendererToSurface();
-				SDL_SetSurfaceBlendMode(tmpOldScreen,SDL_BLENDMODE_BLEND);
+				tmpOldScreenTex = GFX_captureRendererToTexture();
+				if (!tmpOldScreenTex) {
+					tmpOldScreen = GFX_captureRendererToSurface();
+				}
+				if (tmpOldScreen) SDL_SetSurfaceBlendMode(tmpOldScreen,SDL_BLENDMODE_BLEND);
 			}
 
 			// clear only background layer on start
@@ -2877,7 +2881,10 @@ int main (int argc, char *argv[]) {
 				GFX_clearLayers(LAYER_ALL);
 				GFX_clear(screen);
 				GFX_flipHidden();
-				GFX_animateSurfaceOpacity(tmpOldScreen,0,0,screen->w,screen->h,255,0,CFG_getMenuTransitions() ? 150:20,LAYER_BACKGROUND);
+				if (tmpOldScreenTex)
+					GFX_animateSurfaceTextureOpacity(tmpOldScreenTex,0,0,screen->w,screen->h,255,0,CFG_getMenuTransitions() ? 150:20,LAYER_BACKGROUND);
+				else
+					GFX_animateSurfaceOpacity(tmpOldScreen,0,0,screen->w,screen->h,255,0,CFG_getMenuTransitions() ? 150:20,LAYER_BACKGROUND);
 			}
 			else if(currentScreen == SCREEN_GAMESWITCHER) {
 				GFX_clearLayers(LAYER_ALL);
@@ -2962,12 +2969,25 @@ int main (int argc, char *argv[]) {
 								GFX_drawOnLayer(blackBG,0,0,screen->w,screen->h,1.0f,0,LAYER_BACKGROUND);
 								GFX_drawOnLayer(bmp,ax,ay,aw, ah,1.0f,0,LAYER_BACKGROUND);
 								GFX_flipHidden();
-								SDL_Surface *tmpNewScreen = GFX_captureRendererToSurface();
+								SDL_Texture *tmpNewScreenTex = NULL;
+								SDL_Surface *tmpNewScreen = NULL;
+								if (tmpOldScreenTex) {
+									tmpNewScreenTex = GFX_captureRendererToTexture();
+									if (!tmpNewScreenTex) tmpNewScreen = GFX_captureRendererToSurface();
+								} else {
+									tmpNewScreen = GFX_captureRendererToSurface();
+								}
 								GFX_clearLayers(LAYER_ALL);
 								folderbgchanged=1;
-								GFX_drawOnLayer(tmpOldScreen,0,0,screen->w, screen->h,1.0f,0,LAYER_ALL);
-								GFX_animateSurface(tmpNewScreen,0,0-screen->h,0,0,screen->w,screen->h,CFG_getMenuTransitions() ? 100:20,255,255,LAYER_BACKGROUND);
-								SDL_FreeSurface(tmpNewScreen);
+								if (tmpOldScreenTex)
+									GFX_drawOnLayerTexture(tmpOldScreenTex,0,0,screen->w, screen->h,1.0f,0,LAYER_ALL);
+								else
+									GFX_drawOnLayer(tmpOldScreen,0,0,screen->w, screen->h,1.0f,0,LAYER_ALL);
+								if (tmpNewScreenTex)
+									GFX_animateSurfaceTexture(tmpNewScreenTex,0,0-screen->h,0,0,screen->w,screen->h,CFG_getMenuTransitions() ? 100:20,255,255,LAYER_BACKGROUND);
+								else
+									GFX_animateSurface(tmpNewScreen,0,0-screen->h,0,0,screen->w,screen->h,CFG_getMenuTransitions() ? 100:20,255,255,LAYER_BACKGROUND);
+								if (tmpNewScreen) SDL_FreeSurface(tmpNewScreen);
 
 							} else if(lastScreen == SCREEN_GAMESWITCHER) {
 								GFX_flipHidden();
@@ -3015,8 +3035,11 @@ int main (int argc, char *argv[]) {
 
 				GFX_flipHidden();
 
-				if(switcherSur) SDL_FreeSurface(switcherSur);
-				switcherSur = GFX_captureRendererToSurface();
+				switcherSurTex = GFX_captureRendererToTexture();
+				if (!switcherSurTex) {
+					if(switcherSur) SDL_FreeSurface(switcherSur);
+					switcherSur = GFX_captureRendererToSurface();
+				}
 				lastScreen = SCREEN_GAMESWITCHER;
 			}
 			else { // if currentscreen == SCREEN_GAMELIST
@@ -3197,7 +3220,14 @@ int main (int argc, char *argv[]) {
 						// text and text_unique are owned by the text cache.
 					}
 					if(lastScreen==SCREEN_GAMESWITCHER) {
-						if(switcherSur) {
+						if(switcherSurTex) {
+							GFX_clearLayers(LAYER_ALL);
+							folderbgchanged=1;
+
+							GFX_flipHidden();
+							GFX_animateSurfaceTexture(switcherSurTex,0,0,0,0-screen->h,screen->w,screen->h,CFG_getMenuTransitions() ? 100:20,255,255,LAYER_BACKGROUND);
+							animationdirection = ANIM_NONE;
+						} else if(switcherSur) {
 							// update cpu surface here first
 							GFX_clearLayers(LAYER_ALL);
 							folderbgchanged=1;
@@ -3245,19 +3275,36 @@ int main (int argc, char *argv[]) {
 						SDL_UnlockMutex(animMutex);
 					}
 					GFX_flipHidden();
-					SDL_Surface *tmpNewScreen = GFX_captureRendererToSurface();
-					SDL_SetSurfaceBlendMode(tmpNewScreen,SDL_BLENDMODE_BLEND);
+					SDL_Texture *tmpNewScreenTex = NULL;
+					SDL_Surface *tmpNewScreen = NULL;
+					if (tmpOldScreenTex) {
+						tmpNewScreenTex = GFX_captureRendererToTexture();
+						if (!tmpNewScreenTex) tmpNewScreen = GFX_captureRendererToSurface();
+					} else {
+						tmpNewScreen = GFX_captureRendererToSurface();
+					}
+					if (tmpNewScreen) SDL_SetSurfaceBlendMode(tmpNewScreen,SDL_BLENDMODE_BLEND);
 					GFX_clearLayers(LAYER_SCROLLTEXT); // baked into tmpNewScreen; must clear or it floats above the animation
 					GFX_clearLayers(LAYER_THUMBNAIL);
 					{
 						int _duration = (CFG_getMenuTransitions() == TRANSITION_COMFY)
 							? TRANSITION_COMFY_DURATION
 							: TRANSITION_SNAPPY_DURATION;
-						if(animationdirection == SLIDE_LEFT) GFX_animateAndFadeSurface(tmpOldScreen,0,0,-250,0,FIXED_WIDTH,FIXED_HEIGHT,_duration,tmpNewScreen,FIXED_WIDTH,0,0,0,FIXED_WIDTH,FIXED_HEIGHT,255,255,LAYER_THUMBNAIL,TRANSITION_CURVE,TRANSITION_CURVE,TRANSITION_INTENSITY);
-						if(animationdirection == SLIDE_RIGHT) GFX_animateAndFadeSurface(tmpNewScreen,-250,0,0,0,FIXED_WIDTH,FIXED_HEIGHT,_duration,tmpOldScreen,0,0,FIXED_WIDTH,0,FIXED_WIDTH,FIXED_HEIGHT,255,255,LAYER_THUMBNAIL,TRANSITION_CURVE,TRANSITION_CURVE,TRANSITION_INTENSITY);
+						if(animationdirection == SLIDE_LEFT) {
+							if (tmpOldScreenTex && tmpNewScreenTex)
+								GFX_animateAndFadeSurfaceTexture(tmpOldScreenTex,0,0,-250,0,FIXED_WIDTH,FIXED_HEIGHT,_duration,tmpNewScreenTex,FIXED_WIDTH,0,0,0,FIXED_WIDTH,FIXED_HEIGHT,255,255,LAYER_THUMBNAIL,TRANSITION_CURVE,TRANSITION_CURVE,TRANSITION_INTENSITY);
+							else
+								GFX_animateAndFadeSurface(tmpOldScreen,0,0,-250,0,FIXED_WIDTH,FIXED_HEIGHT,_duration,tmpNewScreen,FIXED_WIDTH,0,0,0,FIXED_WIDTH,FIXED_HEIGHT,255,255,LAYER_THUMBNAIL,TRANSITION_CURVE,TRANSITION_CURVE,TRANSITION_INTENSITY);
+						}
+						if(animationdirection == SLIDE_RIGHT) {
+							if (tmpOldScreenTex && tmpNewScreenTex)
+								GFX_animateAndFadeSurfaceTexture(tmpNewScreenTex,-250,0,0,0,FIXED_WIDTH,FIXED_HEIGHT,_duration,tmpOldScreenTex,0,0,FIXED_WIDTH,0,FIXED_WIDTH,FIXED_HEIGHT,255,255,LAYER_THUMBNAIL,TRANSITION_CURVE,TRANSITION_CURVE,TRANSITION_INTENSITY);
+							else
+								GFX_animateAndFadeSurface(tmpNewScreen,-250,0,0,0,FIXED_WIDTH,FIXED_HEIGHT,_duration,tmpOldScreen,0,0,FIXED_WIDTH,0,FIXED_WIDTH,FIXED_HEIGHT,255,255,LAYER_THUMBNAIL,TRANSITION_CURVE,TRANSITION_CURVE,TRANSITION_INTENSITY);
+						}
 					}
 					GFX_clearLayers(LAYER_THUMBNAIL);
-					SDL_FreeSurface(tmpNewScreen);
+					if (tmpNewScreen) SDL_FreeSurface(tmpNewScreen);
 				}
 				// animation done
 				animationdirection = ANIM_NONE;

@@ -1016,6 +1016,11 @@ void GFX_delay(void)
 		SDL_Delay(((1 / SCREEN_FPS) * 1000) - frame_duration);
 }
 
+FALLBACK_IMPLEMENTATION SDL_Texture* PLAT_captureRendererToTexture(void) { return NULL; }
+FALLBACK_IMPLEMENTATION void PLAT_drawOnLayerTexture(SDL_Texture *inputTexture, int x, int y, int w, int h, float brightness, bool maintainAspectRatio, int layer) {}
+FALLBACK_IMPLEMENTATION void PLAT_animateSurfaceTexture(SDL_Texture *inputTexture, int x, int y, int target_x, int target_y, int w, int h, int duration_ms, int start_opacity, int target_opacity, int layer) {}
+FALLBACK_IMPLEMENTATION void PLAT_animateSurfaceTextureOpacity(SDL_Texture *inputTexture, int x, int y, int w, int h, int start_opacity, int target_opacity, int duration_ms, int layer) {}
+FALLBACK_IMPLEMENTATION void PLAT_animateAndFadeSurfaceTexture(SDL_Texture *inputTexture, int x, int y, int target_x, int target_y, int w, int h, int duration_ms, SDL_Texture *fadeTexture, int fade_x, int fade_y, int fade_target_x, int fade_target_y, int fade_w, int fade_h, int start_opacity, int target_opacity, int layer, int input_easing, int fade_easing, int intensity) {}
 FALLBACK_IMPLEMENTATION int PLAT_supportsOverscan(void) { return 0; }
 FALLBACK_IMPLEMENTATION void PLAT_setEffectColor(int next_color) {}
 
