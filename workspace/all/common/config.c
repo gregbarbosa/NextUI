@@ -140,8 +140,15 @@ uint32_t CFG_parseHexColor(const char *hexColor)
 // Defined below, alongside the rest of the palette-name accessors.
 static void setPaletteNameRaw(const char *name);
 
+// CFG_init applies each line of minuisettings.txt through the CFG_set* setters,
+// and every setter calls CFG_sync, which rewrites the whole file. While loading,
+// CFG_sync only notes that a write is due; CFG_init writes once at the end.
+static bool cfg_loading = false;
+static bool cfg_sync_pending = false;
+
 void CFG_init(FontLoad_callback_t cb, ColorSet_callback_t ccb)
 {
+    cfg_loading = true;
     CFG_defaults(&settings);
     settings.onFontChange = cb;
     settings.onColorSet = ccb;
@@ -540,6 +547,12 @@ void CFG_init(FontLoad_callback_t cb, ColorSet_callback_t ccb)
     // avoid reloading the font if not neccessary
     if (!fontLoaded)
         CFG_setFontFile(CFG_getFontFile());
+
+    cfg_loading = false;
+    if (cfg_sync_pending) {
+        cfg_sync_pending = false;
+        CFG_sync();
+    }
 }
 
 const char* CFG_getFontFile(void)
@@ -1600,6 +1613,10 @@ void CFG_get(const char *key, char *value)
 
 void CFG_sync(void)
 {
+    if (cfg_loading) {
+        cfg_sync_pending = true;
+        return;
+    }
     // write to file
     char settingsPath[MAX_PATH];
     const char *shared_userdata = getenv("SHARED_USERDATA_PATH");
