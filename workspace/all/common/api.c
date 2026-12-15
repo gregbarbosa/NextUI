@@ -2799,15 +2799,37 @@ ResampledFrames resample_audio(const SND_Frame *input_frames,
 
 	int max_output_frames = (int)(input_frame_count * final_ratio + 1);
 
-	float *input_buffer = (float *)malloc(input_frame_count * 2 * sizeof(float));
-	float *output_buffer = (float *)malloc(max_output_frames * 2 * sizeof(float));
-	if (!input_buffer || !output_buffer)
+	// Reuse the work buffers between calls. This runs for each 100-frame batch,
+	// so a malloc/free per call adds up. Only the core thread calls this (as
+	// src_state above already assumes).
+	static float *input_buffer = NULL;
+	static float *output_buffer = NULL;
+	static SND_Frame *output_frames = NULL;
+	static int input_capacity = 0;
+	static int output_capacity = 0;
+	if (input_frame_count > input_capacity)
 	{
-		fprintf(stderr, "Error allocating buffers\n");
-		free(input_buffer);
-		free(output_buffer);
-		src_delete(src_state);
-		exit(1);
+		float *grown = (float *)realloc(input_buffer, input_frame_count * 2 * sizeof(float));
+		if (!grown)
+		{
+			fprintf(stderr, "Error allocating buffers\n");
+			exit(1);
+		}
+		input_buffer = grown;
+		input_capacity = input_frame_count;
+	}
+	if (max_output_frames > output_capacity)
+	{
+		float *grown = (float *)realloc(output_buffer, max_output_frames * 2 * sizeof(float));
+		SND_Frame *grown_frames = grown ? (SND_Frame *)realloc(output_frames, max_output_frames * sizeof(SND_Frame)) : NULL;
+		if (!grown || !grown_frames)
+		{
+			fprintf(stderr, "Error allocating buffers\n");
+			exit(1);
+		}
+		output_buffer = grown;
+		output_frames = grown_frames;
+		output_capacity = max_output_frames;
 	}
 
 	for (int i = 0; i < input_frame_count; i++)
@@ -2828,21 +2850,10 @@ ResampledFrames resample_audio(const SND_Frame *input_frames,
 	{
 		fprintf(stderr, "Error resampling: %s\n",
 				src_strerror(src_error(src_state)));
-		free(input_buffer);
-		free(output_buffer);
 		exit(1);
 	}
 
 	int output_frame_count = src_data.output_frames_gen;
-
-	SND_Frame *output_frames = (SND_Frame *)malloc(output_frame_count * sizeof(SND_Frame));
-	if (!output_frames)
-	{
-		fprintf(stderr, "Error allocating output frames\n");
-		free(input_buffer);
-		free(output_buffer);
-		exit(1);
-	}
 
 	for (int i = 0; i < output_frame_count; i++)
 	{
@@ -2855,9 +2866,6 @@ ResampledFrames resample_audio(const SND_Frame *input_frames,
 		output_frames[i].left = (int16_t)(left * 32767.0f);
 		output_frames[i].right = (int16_t)(right * 32767.0f);
 	}
-
-	free(input_buffer);
-	free(output_buffer);
 
 	ResampledFrames resampled;
 	resampled.frames = output_frames;
@@ -3047,7 +3055,7 @@ size_t SND_batchSamples(const SND_Frame *frames, size_t frame_count)
 		pthread_mutex_unlock(&audio_mutex);
 
 		total_consumed_frames += written_frames;
-		free(resampled.frames);
+		// resampled.frames is owned by resample_audio() and reused
 	}
 
 	return total_consumed_frames;
@@ -3175,7 +3183,7 @@ size_t SND_batchSamples_fixed_rate(const SND_Frame *frames, size_t frame_count)
 		pthread_mutex_unlock(&audio_mutex);
 
 		total_consumed_frames += written_frames;
-		free(resampled.frames);
+		// resampled.frames is owned by resample_audio() and reused
 	}
 
 	return total_consumed_frames;
