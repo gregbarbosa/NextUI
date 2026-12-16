@@ -42,11 +42,10 @@ mkdir -p "$BIOS_PATH" "$ROMS_PATH" "$SAVES_PATH" "$CHEATS_PATH" \
 	"$USERDATA_PATH" "$LOGS_PATH" "$HOOKS_PATH" "$SHARED_USERDATA_PATH/.minui"
 
 # TrimUI mounts the card "sync": every write() waits for the card (1 MB
-# in 4 KB writes: ~1.1 s). Mount it async with "flush", which starts
-# writing a file's data out as soon as it is closed, and expire any other
-# dirty data after 1 s instead of 30 s. Sleep, power off and save states
-# still call sync().
-mount -o remount,async,flush "$SDCARD_PATH" 2>/dev/null
+# in 4 KB writes: ~1.1 s). Remount it async and expire dirty data after
+# 1 s instead of 30 s. (vfat ignores "flush" on a remount.) Sleep, power
+# off and save states still call sync().
+mount -o remount,async "$SDCARD_PATH" 2>/dev/null
 echo 100 > /proc/sys/vm/dirty_expire_centisecs
 echo 100 > /proc/sys/vm/dirty_writeback_centisecs
 
