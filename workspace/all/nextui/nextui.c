@@ -3,6 +3,7 @@
 #include <msettings.h>
 #include <sys/types.h>
 #include <dirent.h>
+#include <strings.h>
 #include <ctype.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -521,19 +522,44 @@ static int startgame = 0;
 
 #define MAX_RECENTS 24 // a multiple of all menu rows
 static void saveRecents(void) {
-	FILE* file = fopen(RECENT_PATH, "w");
-	if (file) {
+	// Build the file in memory and skip the write when it is unchanged:
+	// the SD card is mounted sync, and hasRecents() saves on every start.
+	char* data = NULL;
+	size_t size = 0;
+	FILE* mem = open_memstream(&data, &size);
+	if (mem) {
 		for (int i=0; i<recents->count; i++) {
 			Recent* recent = recents->items[i];
-			fputs(recent->path, file);
+			fputs(recent->path, mem);
 			if (recent->alias) {
-				fputs("\t", file);
-				fputs(recent->alias, file);
+				fputs("\t", mem);
+				fputs(recent->alias, mem);
 			}
-			putc('\n', file);
+			putc('\n', mem);
+		}
+		fclose(mem);
+	}
+	if (!data) return;
+
+	int same = 0;
+	FILE* file = fopen(RECENT_PATH, "r");
+	if (file) {
+		char* old = malloc(size + 1);
+		if (old) {
+			size_t n = fread(old, 1, size + 1, file);
+			same = (n == size && memcmp(old, data, size) == 0);
+			free(old);
 		}
 		fclose(file);
 	}
+	if (!same) {
+		file = fopen(RECENT_PATH, "w");
+		if (file) {
+			fwrite(data, 1, size, file);
+			fclose(file);
+		}
+	}
+	free(data);
 }
 static void addRecent(char* path, char* alias) {
 	path += strlen(SDCARD_PATH); // makes paths platform agnostic
@@ -575,13 +601,63 @@ static Entry* entryFromPakName(char* pak_name)
 	return NULL;
 }
 
+// hasEmu() runs for every ROM folder and every recent. A lookup of a
+// missing file on FAT is not cached and scans the whole directory, so
+// list the two Emus folders once and only stat paks that exist there.
+typedef struct EmuDir {
+	char** names;
+	int count;
+} EmuDir;
+static EmuDir emu_dirs[2];
+static int emu_dirs_loaded = 0;
+static void EmuDir_load(EmuDir* self, const char* path) {
+	self->names = NULL;
+	self->count = 0;
+	DIR* dh = opendir(path);
+	if (!dh) return;
+	int cap = 0;
+	struct dirent* dp;
+	while ((dp = readdir(dh)) != NULL) {
+		if (!suffixMatch(".pak", dp->d_name)) continue;
+		if (self->count == cap) {
+			cap = cap ? cap * 2 : 32;
+			char** names = realloc(self->names, cap * sizeof(char*));
+			if (!names) break;
+			self->names = names;
+		}
+		self->names[self->count++] = strdup(dp->d_name);
+	}
+	closedir(dh);
+}
+static int EmuDir_has(EmuDir* self, const char* pak_name) {
+	for (int i = 0; i < self->count; i++) {
+		// FAT names are case-insensitive, as exists() was
+		if (strcasecmp(self->names[i], pak_name) == 0) return 1;
+	}
+	return 0;
+}
 static int hasEmu(char* emu_name) {
-	char pak_path[256];
-	sprintf(pak_path, "%s/Emus/%s.pak/launch.sh", PAKS_PATH, emu_name);
-	if (exists(pak_path)) return 1;
+	if (!emu_dirs_loaded) {
+		char dir_path[256];
+		sprintf(dir_path, "%s/Emus", PAKS_PATH);
+		EmuDir_load(&emu_dirs[0], dir_path);
+		sprintf(dir_path, "%s/Emus/%s", SDCARD_PATH, PLATFORM);
+		EmuDir_load(&emu_dirs[1], dir_path);
+		emu_dirs_loaded = 1;
+	}
 
-	sprintf(pak_path, "%s/Emus/%s/%s.pak/launch.sh", SDCARD_PATH, PLATFORM, emu_name);
-	return exists(pak_path);
+	char pak_name[256];
+	snprintf(pak_name, sizeof(pak_name), "%s.pak", emu_name);
+	char pak_path[256];
+	if (EmuDir_has(&emu_dirs[0], pak_name)) {
+		sprintf(pak_path, "%s/Emus/%s.pak/launch.sh", PAKS_PATH, emu_name);
+		if (exists(pak_path)) return 1;
+	}
+	if (EmuDir_has(&emu_dirs[1], pak_name)) {
+		sprintf(pak_path, "%s/Emus/%s/%s.pak/launch.sh", SDCARD_PATH, PLATFORM, emu_name);
+		return exists(pak_path);
+	}
+	return 0;
 }
 static int hasCue(char* dir_path, char* cue_path) { // NOTE: dir_path not rom_path
 	char* tmp = strrchr(dir_path, '/') + 1; // folder name
