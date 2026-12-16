@@ -38,14 +38,8 @@ fi
 
 #######################################
 
-mkdir -p "$BIOS_PATH"
-mkdir -p "$ROMS_PATH"
-mkdir -p "$SAVES_PATH"
-mkdir -p "$CHEATS_PATH"
-mkdir -p "$USERDATA_PATH"
-mkdir -p "$LOGS_PATH"
-mkdir -p "$HOOKS_PATH"
-mkdir -p "$SHARED_USERDATA_PATH/.minui"
+mkdir -p "$BIOS_PATH" "$ROMS_PATH" "$SAVES_PATH" "$CHEATS_PATH" \
+	"$USERDATA_PATH" "$LOGS_PATH" "$HOOKS_PATH" "$SHARED_USERDATA_PATH/.minui"
 
 export TRIMUI_MODEL=`strings /usr/trimui/bin/MainUI | grep ^Trimui`
 if [ "$TRIMUI_MODEL" = "Trimui Brick" ]; then
@@ -130,7 +124,7 @@ audiomon.elf & # &> $SDCARD_PATH/audiomon.txt &
 setting() { v=$(sed -n "s/^$1=\([0-9]*\).*/\1/p" "$SHARED_USERDATA_PATH/minuisettings.txt" 2>/dev/null); echo "${v:-0}"; }
 bluetoothon=$(setting bluetooth)
 # somehow trimui deploys aic?
-cp -f $SYSTEM_PATH/etc/bluetooth/bt_init.sh /etc/bluetooth/bt_init.sh
+cmp -s $SYSTEM_PATH/etc/bluetooth/bt_init.sh /etc/bluetooth/bt_init.sh || cp -f $SYSTEM_PATH/etc/bluetooth/bt_init.sh /etc/bluetooth/bt_init.sh
 if [ "$bluetoothon" -eq 0 ]; then
 	/etc/bluetooth/bt_init.sh stop > /dev/null 2>&1 &
 else
@@ -140,7 +134,7 @@ fi
 # wifi handling
 # on by default, disable based on systemval setting
 wifion=$(setting wifi)
-cp -f $SYSTEM_PATH/etc/wifi/wifi_init.sh /etc/wifi/wifi_init.sh
+cmp -s $SYSTEM_PATH/etc/wifi/wifi_init.sh /etc/wifi/wifi_init.sh || cp -f $SYSTEM_PATH/etc/wifi/wifi_init.sh /etc/wifi/wifi_init.sh
 if [ "$wifion" -eq 0 ]; then
 	/etc/wifi/wifi_init.sh stop > /dev/null 2>&1 &
 else 
