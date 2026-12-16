@@ -27,6 +27,24 @@ extern pthread_mutex_t audio_mutex;
 
 ///////////////////////////////
 
+// Logs usually go to a file on the SD card, which TrimUI mounts with
+// "sync": every write() is a synchronous card write of a few ms. Flushing
+// after each INFO line made logging a large share of app start and quit
+// time. stdout to a file is fully buffered, so INFO lines are now written at most every
+// LOG_FLUSH_MS, and always before a WARN or ERROR line (so the file
+// keeps its order) and at exit.
+#define LOG_FLUSH_MS 500
+static void LOG_flushIfDue(void)
+{
+	static uint32_t last_flush = 0;
+	uint32_t now = SDL_GetTicks();
+	if (now - last_flush >= LOG_FLUSH_MS)
+	{
+		last_flush = now;
+		fflush(stdout);
+	}
+}
+
 void LOG_note(int level, const char *fmt, ...)
 {
 	char buf[1024] = {0};
@@ -39,18 +57,20 @@ void LOG_note(int level, const char *fmt, ...)
 #ifdef DEBUG
 	case LOG_DEBUG:
 		printf("[DEBUG] %s", buf);
-		fflush(stdout);
+		LOG_flushIfDue();
 		break;
 #endif
 	case LOG_INFO:
 		printf("[INFO] %s", buf);
-		fflush(stdout);
+		LOG_flushIfDue();
 		break;
 	case LOG_WARN:
+		fflush(stdout);
 		fprintf(stderr, "[WARN] %s", buf);
 		fflush(stderr);
 		break;
 	case LOG_ERROR:
+		fflush(stdout);
 		fprintf(stderr, "[ERROR] %s", buf);
 		fflush(stderr);
 		break;
