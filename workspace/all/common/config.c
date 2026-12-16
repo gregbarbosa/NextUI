@@ -1627,10 +1627,14 @@ void CFG_sync(void)
     }
 
     snprintf(settingsPath, sizeof(settingsPath), "%s/minuisettings.txt", shared_userdata);
-    FILE *file = fopen(settingsPath, "w");
+    // Format in memory and write only when the content changed: every app
+    // start and quit calls this, and the SD card is mounted sync.
+    char *data = NULL;
+    size_t size = 0;
+    FILE *file = open_memstream(&data, &size);
     if (file == NULL)
     {
-        printf("[CFG] Unable to open settings file, cant write\n");
+        printf("[CFG] Unable to open settings buffer, cant write\n");
         return;
     }
 
@@ -1707,6 +1711,34 @@ void CFG_sync(void)
     fprintf(file, "inputPromptStyle=%i\n", settings.inputPromptStyle);
 
     fclose(file);
+    if (!data)
+        return;
+
+    int same = 0;
+    FILE *old = fopen(settingsPath, "r");
+    if (old)
+    {
+        char *buf = malloc(size + 1);
+        if (buf)
+        {
+            size_t n = fread(buf, 1, size + 1, old);
+            same = (n == size && memcmp(buf, data, size) == 0);
+            free(buf);
+        }
+        fclose(old);
+    }
+    if (!same)
+    {
+        file = fopen(settingsPath, "w");
+        if (file == NULL)
+            printf("[CFG] Unable to open settings file, cant write\n");
+        else
+        {
+            fwrite(data, 1, size, file);
+            fclose(file);
+        }
+    }
+    free(data);
 }
 
 void CFG_print(void)
