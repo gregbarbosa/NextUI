@@ -814,34 +814,43 @@ static void clearVideo(void) {
 	}
 }
 
-static void clearFramebuffer(void) {
-	int fd = open("/dev/fb0", O_WRONLY);
-	if (fd < 0) return;
-
-	size_t fb_size = 0;
-	struct fb_fix_screeninfo finfo;
-	struct fb_var_screeninfo vinfo;
-	if (ioctl(fd, FBIOGET_FSCREENINFO, &finfo) == 0 && finfo.smem_len > 0) {
-		fb_size = finfo.smem_len;
-	} else if (ioctl(fd, FBIOGET_VSCREENINFO, &vinfo) == 0 && vinfo.bits_per_pixel > 0) {
-		fb_size = (size_t)vinfo.xres_virtual * vinfo.yres_virtual * (vinfo.bits_per_pixel / 8);
-	}
-	if (fb_size == 0) {
-		struct stat st;
-		if (fstat(fd, &st) == 0 && st.st_size > 0) fb_size = (size_t)st.st_size;
-	}
-
+static void writeZeroes(int fd, off_t offset, size_t size) {
 	static const char zeroes[65536] = {0};
+	if (lseek(fd, offset, SEEK_SET) == (off_t)-1) return;
 	size_t written = 0;
-	while (fb_size == 0 || written < fb_size) {
+	while (written < size) {
 		size_t chunk = sizeof(zeroes);
-		if (fb_size > 0 && fb_size - written < chunk) chunk = fb_size - written;
+		if (size - written < chunk) chunk = size - written;
 		ssize_t n = write(fd, zeroes, chunk);
 		if (n <= 0) {
 			if (n < 0 && errno == EINTR) continue;
 			break;
 		}
 		written += (size_t)n;
+	}
+}
+
+// Blank what the framebuffer layer shows once the GL layer is gone: the
+// page at the current pan offset (and page 0, where the next app starts).
+// tg5040's fb0 is 64 MB (yres_virtual 16384); clearing all of it took
+// ~100 ms of every app switch, for pages that are never displayed.
+static void clearFramebuffer(void) {
+	int fd = open("/dev/fb0", O_WRONLY);
+	if (fd < 0) return;
+
+	struct fb_fix_screeninfo finfo;
+	struct fb_var_screeninfo vinfo;
+	if (ioctl(fd, FBIOGET_FSCREENINFO, &finfo) == 0 && ioctl(fd, FBIOGET_VSCREENINFO, &vinfo) == 0
+		&& finfo.line_length > 0 && vinfo.yres > 0) {
+		size_t page = (size_t)finfo.line_length * vinfo.yres;
+		off_t visible = (off_t)finfo.line_length * vinfo.yoffset;
+		writeZeroes(fd, 0, page);
+		if (visible != 0) writeZeroes(fd, visible, page);
+	} else {
+		// unknown geometry: clear the whole device as before
+		struct stat st;
+		size_t size = (fstat(fd, &st) == 0 && st.st_size > 0) ? (size_t)st.st_size : (size_t)-1;
+		writeZeroes(fd, 0, size);
 	}
 	close(fd);
 }
