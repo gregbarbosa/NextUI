@@ -1249,7 +1249,9 @@ static int autoResume(void) {
 	// putFile(LAST_PATH, FAUX_RECENT_PATH); // saveLast() will crash here because top is NULL
 
 	char act[256];
-	sprintf(act, "gametimectl.elf start '%s'", escapeSingleQuotes(sd_path));
+	// Record the start in the background: it writes the play-time database
+	// on the sync-mounted SD card (~150 ms) and nothing waits for it.
+	sprintf(act, "gametimectl.elf start '%s' &", escapeSingleQuotes(sd_path));
 	system(act);
 
 	char cmd[256];
@@ -1363,7 +1365,9 @@ static void openRom(char* path, char* last) {
 	addRecent(recent_path, recent_alias); // yiiikes
 	saveLast(last==NULL ? sd_path : last);
 	char act[256];
-	sprintf(act, "gametimectl.elf start '%s'", escapeSingleQuotes(sd_path));
+	// Record the start in the background: it writes the play-time database
+	// on the sync-mounted SD card (~150 ms) and nothing waits for it.
+	sprintf(act, "gametimectl.elf start '%s' &", escapeSingleQuotes(sd_path));
 	system(act);
 	char cmd[256];
 	// dont escape sd_path again because it was already escaped for gametimectl and function modifies input str aswell

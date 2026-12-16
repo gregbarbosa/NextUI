@@ -12,25 +12,45 @@ set_policy() {
 	local max_type="$3"  # "second_max", "max", or "mid"
 	
 	[ -f "$policy_path/scaling_available_frequencies" ] || return 0
-	FREQS=$(cat "$policy_path/scaling_available_frequencies" | tr ' ' '\n' | grep -v '^$' | sort -n)
-	MIN_FREQ=$(echo "$FREQS" | head -1)
+	# Shell builtins only: this runs around every app launch, and each
+	# cat/tr/grep/sort/head/tail process costs several ms on this CPU.
+	local freqs sorted new f s placed
+	read -r freqs < "$policy_path/scaling_available_frequencies"
+	sorted=""
+	for f in $freqs; do
+		new=""
+		placed=0
+		for s in $sorted; do
+			if [ $placed -eq 0 ] && [ "$f" -lt "$s" ]; then
+				new="$new $f"
+				placed=1
+			fi
+			new="$new $s"
+		done
+		[ $placed -eq 0 ] && new="$new $f"
+		sorted="$new"
+	done
+	set -- $sorted
+	[ $# -gt 0 ] || return 0
+	local count=$# idx
+	MIN_FREQ=$1
 	
 	case "$max_type" in
 		second_max)
-			MAX_FREQ=$(echo "$FREQS" | tail -2 | head -1)
+			idx=$((count - 1))
+			[ $idx -lt 1 ] && idx=1
 			;;
 		max)
-			MAX_FREQ=$(echo "$FREQS" | tail -1)
+			idx=$count
 			;;
 		mid)
-			COUNT=$(echo "$FREQS" | wc -l)
-			MID=$(( (COUNT + 1) / 2 ))
-			MAX_FREQ=$(echo "$FREQS" | sed -n "${MID}p")
+			idx=$(( (count + 1) / 2 ))
 			;;
 		*)
-			MAX_FREQ=$(echo "$FREQS" | tail -1)
+			idx=$count
 			;;
 	esac
+	eval "MAX_FREQ=\${$idx}"
 	
 	echo "$governor" > "$policy_path/scaling_governor" 2>/dev/null || true
 	echo "$MIN_FREQ" > "$policy_path/scaling_min_freq"
