@@ -343,12 +343,12 @@ int main(int argc , char* argv[]) {
 	SDL_Surface* rawSurface = SDL_CreateRGBSurfaceWithFormatFrom(
 		pixels, cw, ch, 32, cw * 4, SDL_PIXELFORMAT_ABGR8888
 	);
-	SDL_Surface* converted = SDL_ConvertSurfaceFormat(rawSurface, screen->format->format, 0);
-	screen = converted;
+	// The fade uploads the capture as a texture in its own format, so skip
+	// converting the 3 MB frame on the CPU first.
+	screen = rawSurface;
+	GFX_animateSurfaceOpacity(rawSurface, 0, 0, cw, ch, 255, 0, CFG_getMenuTransitions() ? 200 : 20, 1);
 	SDL_FreeSurface(rawSurface);
 	free(pixels); 
-	GFX_animateSurfaceOpacity(converted, 0, 0, cw, ch, 255, 0, CFG_getMenuTransitions() ? 200 : 20, 1);
-	SDL_FreeSurface(converted); 
 	
 	Video_cleanup();
 
