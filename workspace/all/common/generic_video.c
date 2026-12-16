@@ -1607,8 +1607,11 @@ void PLAT_animateSurfaceOpacity(
 ) {
 	if (!inputSurface) return;
 
+	// Accept ABGR8888 (a GL read-back) as is, so callers need not convert.
+	Uint32 texture_format = inputSurface->format->format == SDL_PIXELFORMAT_ABGR8888
+		? SDL_PIXELFORMAT_ABGR8888 : SDL_PIXELFORMAT_ARGB8888;
 	SDL_Texture* tempTexture = SDL_CreateTexture(vid.renderer,
-		SDL_PIXELFORMAT_ARGB8888,
+		texture_format,
 		SDL_TEXTUREACCESS_TARGET,
 		inputSurface->w, inputSurface->h);
 
