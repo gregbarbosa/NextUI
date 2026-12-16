@@ -575,8 +575,6 @@ SDL_Surface *GFX_init(int mode)
 		LOG_info("missing inputs, you're about to segfault dummy!\n");
 	gfx.inputs = IMG_Load(input_path);
 
-	PLAT_clearAll();
-
 	return gfx.screen;
 }
 void GFX_quit(void)
