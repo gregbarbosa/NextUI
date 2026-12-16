@@ -238,7 +238,8 @@ static inline bool ra_build_login_post_password(const char* username,
 
 #ifdef RA_UTIL_NEED_SDL
 /**
- * Sleep for @ms milliseconds, waking every 100ms to check @cancel_flag.
+ * Sleep for @ms milliseconds, waking every 20ms to check @cancel_flag
+ * (game quit joins these threads, so the wake interval is quit latency).
  * Returns true if cancelled (flag became non-zero), false if sleep completed.
  * @cancel_flag may be NULL (sleep runs to completion).
  */
@@ -246,7 +247,7 @@ static inline bool ra_interruptible_sleep(uint32_t ms, SDL_atomic_t* cancel_flag
 	uint32_t elapsed = 0;
 	while (elapsed < ms) {
 		if (cancel_flag && SDL_AtomicGet(cancel_flag)) return true;
-		uint32_t chunk = (ms - elapsed > 100) ? 100 : (ms - elapsed);
+		uint32_t chunk = (ms - elapsed > 20) ? 20 : (ms - elapsed);
 		SDL_Delay(chunk);
 		elapsed += chunk;
 	}
