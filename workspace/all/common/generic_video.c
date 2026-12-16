@@ -1734,21 +1734,6 @@ SDL_Texture* PLAT_captureRendererToTexture() {
 	if (ok) ok = SDL_RenderCopy(vid.renderer, vid.target_layer4, NULL, NULL) == 0;
 	if (ok) ok = SDL_RenderCopy(vid.renderer, vid.target_layer5, NULL, NULL) == 0;
 
-	if (ok && access("/tmp/capcheck", F_OK) == 0) {
-		// test only: compare the texture with the CPU capture of the back buffer
-		SDL_Surface* t = SDL_CreateRGBSurfaceWithFormat(0, width, height, 32, SDL_PIXELFORMAT_ARGB8888);
-		SDL_RenderReadPixels(vid.renderer, NULL, SDL_PIXELFORMAT_ARGB8888, t->pixels, t->pitch);
-		SDL_SetRenderTarget(vid.renderer, previous_target);
-		SDL_Surface* c = PLAT_captureRendererToSurface();
-		long diff = 0, maxd = 0;
-		Uint32* a = t->pixels; Uint32* b = c->pixels;
-		for (int i = 0; i < width * height; i++) if (a[i] != b[i]) {
-			diff++;
-			for (int k = 0; k < 32; k += 8) { long d = labs((long)((a[i] >> k) & 255) - (long)((b[i] >> k) & 255)); if (d > maxd) maxd = d; }
-		}
-		LOG_info("CAPCHECK diff_pixels %ld of %d max_channel_diff %ld\n", diff, width * height, maxd);
-		SDL_FreeSurface(t); SDL_FreeSurface(c);
-	}
 	if (SDL_SetRenderTarget(vid.renderer, previous_target) != 0) ok = 0;
 	if (!ok) {
 		LOG_error("Failed to capture renderer to texture: %s\n", SDL_GetError());
